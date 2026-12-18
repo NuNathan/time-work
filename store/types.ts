@@ -1,4 +1,5 @@
 export interface Workplace {
+  archived?: boolean;
   id: string;
   name: string;
   color: string;
@@ -10,6 +11,7 @@ export interface TimeLog {
   startedAt: number;
   stoppedAt: number | null;
   manual?: boolean;
+  hourlyRate?: number | null;
 }
 
 export interface Task {

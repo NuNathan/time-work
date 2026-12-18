@@ -1,339 +1,241 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { ActivityIndicator, View, Pressable } from 'react-native';
+import Feather from '@expo/vector-icons/Feather';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  Pressable,
-  Alert,
-  TextInput,
-} from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { Task, Workplace } from '@/store/types';
+  Button,
+  Copy,
+  Dot,
+  Field,
+  Heading,
+  IconButton,
+  Page,
+  Panel,
+  Sheet,
+  confirmAction,
+  ui,
+  money,
+} from '@/components/work/ui';
+import { SessionForm } from '@/components/work/session-form';
+import { earned, rateFor, sessionMs } from '@/store/time';
+import { parseRate, validRate } from '@/components/work/forms';
+import { color as c, space as s } from '@/constants/theme';
+import { useWork, useClock, useTimerControl } from '@/hooks/use-work';
 import {
-  getTasks,
-  getWorkplaces,
-  toggleTimer,
-  endTask,
-  addManualSession,
-  updateTaskRate,
   deleteSession,
-  isRunning,
-  getElapsedMs,
+  endTask,
   formatDuration,
+  getElapsedMs,
+  updateTaskRate,
 } from '@/store/storage';
-import { Colors } from '@/constants/theme';
 
-const colors = Colors.dark;
-
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString();
-}
-
-function formatSessionDuration(startedAt: number, stoppedAt: number | null): string {
-  const ms = (stoppedAt ?? Date.now()) - startedAt;
-  return formatDuration(ms);
-}
+const date = (ts: number) => new Date(ts).toLocaleString();
 
 export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [task, setTask] = useState<Task | null>(null);
-  const [workplace, setWorkplace] = useState<Workplace | null>(null);
-  const [tick, setTick] = useState(0);
-  const [showManualForm, setShowManualForm] = useState(false);
-  const [manualHours, setManualHours] = useState('');
-  const [manualMinutes, setManualMinutes] = useState('');
-  const [editingRate, setEditingRate] = useState(false);
-  const [rateInput, setRateInput] = useState('');
   const router = useRouter();
-
-  const loadData = useCallback(async () => {
-    const tasks = await getTasks();
-    const found = tasks.find((t) => t.id === id) ?? null;
-    setTask(found);
-    if (found) {
-      const wps = await getWorkplaces();
-      setWorkplace(wps.find((w) => w.id === found.workplaceId) ?? null);
-    }
-  }, [id]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-    }, [loadData])
-  );
-
-  useEffect(() => {
-    const interval = setInterval(() => setTick((t) => t + 1), 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleToggle = async () => {
-    if (!task) return;
-    await toggleTimer(task.id);
-    await loadData();
-  };
-
-  const handleEnd = () => {
-    Alert.alert(
-      'End Task',
-      'Are you sure you want to end this task? This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'End Task',
-          style: 'destructive',
-          onPress: async () => {
-            await endTask(id!);
-            router.back();
-          },
-        },
-      ]
+  const { data, reload } = useWork();
+  const clock = useClock(data);
+  const [form, setForm] = useState<'rate' | 'manual' | null>(null);
+  const [rate, setRate] = useState('');
+  const [sessionIndex, setSessionIndex] = useState<number>();
+  const close = () => setForm(null);
+  const task = data?.tasks.find((t) => t.id === id);
+  const { now, running, onPress, pending } = useTimerControl(task, clock, reload);
+  if (!task)
+    return <Page detail>{data ? <Copy>Task not found.</Copy> : <ActivityIndicator />}</Page>;
+  const wp = data?.workplaces.find((w) => w.id === task.workplaceId);
+  const elapsed = getElapsedMs(task, now);
+  const active = task.endedAt === null && !wp?.archived;
+  const earnings = earned(task, now);
+  const end = () =>
+    confirmAction(
+      'End task?',
+      'This stops the timer and moves the task to Ended tasks. You can still view its time log. This cannot be undone.',
+      'End task',
+      async () => {
+        await endTask(task.id);
+        if (router.canGoBack()) router.back();
+        else router.replace('/');
+      },
     );
-  };
-
-  const handleAddManual = async () => {
-    const h = parseInt(manualHours || '0', 10);
-    const m = parseInt(manualMinutes || '0', 10);
-    if (h === 0 && m === 0) return;
-    await addManualSession(id!, h, m);
-    setManualHours('');
-    setManualMinutes('');
-    setShowManualForm(false);
-    await loadData();
-  };
-
-  const handleDeleteSession = (sessionIndex: number) => {
-    Alert.alert(
-      'Delete Session',
-      `Delete session ${sessionIndex + 1}? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteSession(id!, sessionIndex);
-            await loadData();
-          },
-        },
-      ]
+  const remove = (index: number) =>
+    confirmAction(
+      'Delete session?',
+      `Session ${index + 1} will be removed permanently.`,
+      'Delete session',
+      async () => {
+        await deleteSession(task.id, index);
+        await reload();
+      },
     );
-  };
-
-  const handleStartEditRate = () => {
-    setRateInput(task?.hourlyRate != null ? task.hourlyRate.toString() : '');
-    setEditingRate(true);
-  };
-
-  const handleSaveRate = async () => {
-    const val = rateInput.trim() ? parseFloat(rateInput) : null;
-    await updateTaskRate(id!, Number.isFinite(val) ? val : null);
-    setEditingRate(false);
-    await loadData();
-  };
-
-  if (!task) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }]}>
-        <Text style={{ color: colors.text }}>Loading...</Text>
-      </View>
-    );
-  }
-
-  const running = isRunning(task);
-  const elapsed = getElapsedMs(task);
-  const wpColor = workplace?.color ?? '#888';
-  const ended = task.endedAt !== null;
-  const elapsedHours = elapsed / 3600000;
-  const earnings = task.hourlyRate != null ? elapsedHours * task.hourlyRate : null;
-
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={styles.topSection}>
-        <View style={[styles.wpBadge, { backgroundColor: wpColor + '22' }]}>
-          <Text style={[styles.wpBadgeText, { color: wpColor }]}>
-            {workplace?.name ?? 'Unknown'}
-          </Text>
+    <Page detail>
+      <View style={ui.group}>
+        <View style={ui.row}>
+          <Dot color={wp?.color ?? c.slate} />
+          <Copy kind="action" tone={c.slate} style={{ flexShrink: 1 }}>
+            {wp?.name ?? 'Unknown workplace'}
+          </Copy>
         </View>
-        <Text style={[styles.taskName, { color: colors.text }]}>{task.name}</Text>
-        <Text style={[styles.totalTime, { color: running ? wpColor : colors.text }]}>
-          {formatDuration(elapsed)}
-        </Text>
-
-        <Pressable style={styles.rateRow} onPress={handleStartEditRate}>
-          {editingRate ? (
-            <View style={styles.rateEditRow}>
-              <Text style={[styles.rateDollar, { color: colors.text }]}>$</Text>
-              <TextInput
-                style={[styles.rateInput, { color: colors.text, borderColor: colors.icon }]}
-                keyboardType="decimal-pad"
-                value={rateInput}
-                onChangeText={setRateInput}
-                placeholder="0"
-                placeholderTextColor={colors.icon}
-                autoFocus
-              />
-              <Text style={[styles.rateUnit, { color: colors.icon }]}>/hr</Text>
-              <Pressable style={[styles.rateSaveBtn, { backgroundColor: wpColor }]} onPress={handleSaveRate}>
-                <Text style={styles.rateSaveBtnText}>Save</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Text style={[styles.rateDisplay, { color: colors.icon }]}>
-              {task.hourlyRate != null ? `$${task.hourlyRate}/hr` : 'No rate set'}{earnings != null ? ` — $${earnings.toFixed(2)} earned` : ''}  ✎
-            </Text>
-          )}
-        </Pressable>
-
-        {!ended && (
-          <View style={styles.actions}>
-            <Pressable
-              style={[styles.toggleBtn, { backgroundColor: running ? '#e74c3c' : '#2ecc71' }]}
-              onPress={handleToggle}
-            >
-              <Text style={styles.toggleBtnText}>{running ? 'PAUSE' : 'RESUME'}</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.manualBtn, { borderColor: wpColor }]}
-              onPress={() => setShowManualForm(!showManualForm)}
-            >
-              <Text style={[styles.manualBtnText, { color: wpColor }]}>
-                {showManualForm ? 'Cancel' : '+ Add Manual Session'}
-              </Text>
-            </Pressable>
-            <Pressable style={[styles.endBtn, { borderColor: '#e74c3c' }]} onPress={handleEnd}>
-              <Text style={[styles.endBtnText, { color: '#e74c3c' }]}>End Task</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {showManualForm && !ended && (
-          <View style={styles.manualForm}>
-            <Text style={[styles.manualLabel, { color: colors.text }]}>Enter time to add:</Text>
-            <View style={styles.manualInputRow}>
-              <TextInput
-                style={[styles.manualInput, { color: colors.text, borderColor: colors.icon }]}
-                placeholder="0"
-                placeholderTextColor={colors.icon}
-                keyboardType="numeric"
-                value={manualHours}
-                onChangeText={setManualHours}
-              />
-              <Text style={[styles.manualUnit, { color: colors.icon }]}>hrs</Text>
-              <TextInput
-                style={[styles.manualInput, { color: colors.text, borderColor: colors.icon }]}
-                placeholder="0"
-                placeholderTextColor={colors.icon}
-                keyboardType="numeric"
-                value={manualMinutes}
-                onChangeText={setManualMinutes}
-              />
-              <Text style={[styles.manualUnit, { color: colors.icon }]}>min</Text>
-            </View>
-            <Pressable style={[styles.manualSubmit, { backgroundColor: wpColor }]} onPress={handleAddManual}>
-              <Text style={styles.manualSubmitText}>Add Session</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {ended && (
-          <View style={[styles.endedBanner, { backgroundColor: '#e74c3c22' }]}>
-            <Text style={{ color: '#e74c3c', fontWeight: '600' }}>
-              Task ended on {formatDate(task.endedAt!)}
-            </Text>
-          </View>
-        )}
+        <Heading large title={task.name} />
       </View>
-
-      <Text style={[styles.sectionTitle, { color: colors.text }]}>
-        Time Log ({task.timeLogs.length} session{task.timeLogs.length !== 1 ? 's' : ''})
-      </Text>
-
-      <FlatList
-        data={[...task.timeLogs].reverse()}
-        keyExtractor={(_, i) => i.toString()}
-        contentContainerStyle={styles.logList}
-        extraData={tick}
-        renderItem={({ item, index }) => {
-          const realIndex = task.timeLogs.length - 1 - index;
-          const sessionNum = task.timeLogs.length - index;
-          const sessionRunning = item.stoppedAt === null;
-          const isManual = item.manual === true;
-          return (
-            <View style={[styles.logCard, { backgroundColor: '#1e2022' }]}>
-              <View style={styles.logHeader}>
-                <Text style={[styles.logSession, { color: colors.icon }]}>
-                  Session {sessionNum}{isManual ? ' (Manual)' : ''}
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Text style={[styles.logDuration, { color: sessionRunning ? wpColor : colors.text }]}>
-                    {formatSessionDuration(item.startedAt, item.stoppedAt)}
-                  </Text>
-                  {!sessionRunning && (
-                    <Pressable onPress={() => handleDeleteSession(realIndex)}>
-                      <Text style={{ color: '#e74c3c', fontSize: 13, fontWeight: '600' }}>Delete</Text>
-                    </Pressable>
-                  )}
-                </View>
-              </View>
-              {isManual ? (
-                <Text style={[styles.logTime, { color: colors.icon }]}>
-                  Added on {formatDate(item.stoppedAt!)}
-                </Text>
-              ) : (
-                <>
-                  <Text style={[styles.logTime, { color: colors.icon }]}>
-                    Started: {formatDate(item.startedAt)}
-                  </Text>
-                  <Text style={[styles.logTime, { color: colors.icon }]}>
-                    Stopped: {item.stoppedAt ? formatDate(item.stoppedAt) : 'Running...'}
-                  </Text>
-                </>
+      <Panel>
+        <View style={ui.inset}>
+          <Copy
+            kind="display"
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            tone={running ? c.violet : c.ink}
+          >
+            {formatDuration(elapsed)}
+          </Copy>
+          <Pressable
+            accessibilityRole={task.endedAt === null ? 'button' : undefined}
+            disabled={task.endedAt !== null}
+            accessibilityLabel={task.endedAt === null ? 'Edit hourly rate' : undefined}
+            onPress={() => {
+              setRate(task.hourlyRate?.toString() ?? '');
+              setForm('rate');
+            }}
+            style={[ui.row, { minHeight: 48 }]}
+          >
+            <View style={{ flex: 1 }}>
+              {task.endedAt === null && (
+                <Copy kind="action" tone={c.violet}>
+                  {task.hourlyRate == null ? 'Set hourly rate' : '$' + task.hourlyRate + '/hr'}
+                </Copy>
+              )}
+              {(task.endedAt !== null || task.hourlyRate != null || earnings !== 0) && (
+                <Copy tone={c.slate}>{money(earnings)} earned</Copy>
               )}
             </View>
-          );
-        }}
-      />
-    </View>
+            {task.endedAt === null && <Feather name="edit-2" size={19} color={c.violet} />}
+          </Pressable>
+          {active ? (
+            <Button
+              label={running ? 'Pause' : task.timeLogs.length ? 'Resume' : 'Start'}
+              icon={running ? 'pause' : 'play'}
+              onPress={onPress}
+              disabled={pending}
+            />
+          ) : (
+            <Copy tone={c.slate}>
+              {task.endedAt !== null
+                ? 'Ended ' + date(task.endedAt)
+                : 'Restore the workplace to track time.'}
+            </Copy>
+          )}
+        </View>
+      </Panel>
+      <View style={ui.group}>
+        <Heading
+          title={`Time log (${task.timeLogs.length})`}
+          action={
+            active && (
+              <Button
+                icon="plus"
+                label="Manual session"
+                variant="quiet"
+                onPress={() => {
+                  setSessionIndex(undefined);
+                  setForm('manual');
+                }}
+              />
+            )
+          }
+        />
+        {task.timeLogs.length === 0 ? (
+          <Copy tone={c.slate}>No sessions recorded.</Copy>
+        ) : (
+          <Panel>
+            {task.timeLogs
+              .map((log, i) => ({ log, number: i + 1 }))
+              .sort((a, b) => b.log.startedAt - a.log.startedAt || b.number - a.number)
+              .map(({ log, number }, index) => {
+                return (
+                  <View key={number}>
+                    {index > 0 && <View style={ui.divider} />}
+                    <View style={{ padding: s.lg, gap: s.xs }}>
+                      <View style={ui.row}>
+                        <Copy kind="action" style={{ flex: 1 }}>
+                          Session {number}
+                          {log.manual ? ' (manual)' : ''}
+                        </Copy>
+                        <Copy
+                          kind="name"
+                          tone={log.stoppedAt == null ? c.violet : c.ink}
+                          style={{ fontVariant: ['tabular-nums'] }}
+                        >
+                          {formatDuration(sessionMs(log, now))}
+                        </Copy>
+                      </View>
+                      <Copy kind="note" tone={c.slate}>
+                        Started {date(log.startedAt)}
+                      </Copy>
+                      <Copy kind="note" tone={log.stoppedAt == null ? c.violet : c.slate}>
+                        {log.stoppedAt == null ? 'Running' : 'Stopped ' + date(log.stoppedAt)}
+                      </Copy>
+                      <View style={ui.row}>
+                        <Copy kind="note" tone={c.slate} style={{ flex: 1 }}>
+                          {rateFor(task, log) == null
+                            ? 'No rate set'
+                            : '$' + rateFor(task, log) + '/hr'}
+                        </Copy>
+                        {log.stoppedAt != null && (
+                          <>
+                            <IconButton
+                              name="edit-2"
+                              label={'Edit session ' + number}
+                              onPress={() => {
+                                setSessionIndex(number - 1);
+                                setForm('manual');
+                              }}
+                            />
+                            <IconButton
+                              name="trash-2"
+                              label={'Delete session ' + number}
+                              onPress={() => remove(number - 1)}
+                            />
+                          </>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+          </Panel>
+        )}
+      </View>
+      {active && <Button variant="danger" icon="stop-circle" label="End task" onPress={end} />}
+      {form === 'manual' && (
+        <SessionForm task={task} now={now} index={sessionIndex} onClose={close} reload={reload} />
+      )}
+      {form === 'rate' && (
+        <Sheet title="Edit hourly rate" onClose={close}>
+          <Copy tone={c.slate}>
+            This rate applies to new sessions. To correct a past rate, edit that session in the time
+            log.
+          </Copy>
+          <Field
+            label="Hourly rate"
+            placeholder="No rate set"
+            value={rate}
+            onChangeText={setRate}
+            keyboardType="decimal-pad"
+            autoFocus
+          />
+          <Button
+            label="Save changes"
+            disabled={!validRate(rate)}
+            onPress={async () => {
+              await updateTaskRate(task.id, parseRate(rate));
+              close();
+              await reload();
+            }}
+          />
+        </Sheet>
+      )}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  topSection: { padding: 20, alignItems: 'center' },
-  wpBadge: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 10, marginBottom: 8 },
-  wpBadgeText: { fontSize: 13, fontWeight: '600' },
-  taskName: { fontSize: 22, fontWeight: '700', marginBottom: 12, textAlign: 'center' },
-  totalTime: { fontSize: 52, fontWeight: '200', fontVariant: ['tabular-nums'], marginBottom: 8 },
-  rateRow: { marginBottom: 16 },
-  rateDisplay: { fontSize: 15 },
-  rateEditRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rateDollar: { fontSize: 18, fontWeight: '600' },
-  rateInput: { borderWidth: 1, borderRadius: 6, padding: 8, fontSize: 16, width: 70, textAlign: 'center' },
-  rateUnit: { fontSize: 15, marginRight: 8 },
-  rateSaveBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6 },
-  rateSaveBtnText: { color: '#fff', fontWeight: '600', fontSize: 14 },
-  actions: { width: '100%', gap: 10 },
-  toggleBtn: { paddingVertical: 16, borderRadius: 12, alignItems: 'center' },
-  toggleBtnText: { color: '#fff', fontSize: 20, fontWeight: '700', letterSpacing: 1 },
-  manualBtn: { paddingVertical: 14, borderRadius: 12, alignItems: 'center', borderWidth: 2 },
-  manualBtnText: { fontSize: 16, fontWeight: '600' },
-  endBtn: { paddingVertical: 14, borderRadius: 12, alignItems: 'center', borderWidth: 2 },
-  endBtnText: { fontSize: 16, fontWeight: '600' },
-  manualForm: { width: '100%', marginTop: 12, backgroundColor: '#1e2022', borderRadius: 12, padding: 16 },
-  manualLabel: { fontSize: 15, fontWeight: '600', marginBottom: 10 },
-  manualInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
-  manualInput: { borderWidth: 1, borderRadius: 8, padding: 10, fontSize: 18, width: 60, textAlign: 'center' },
-  manualUnit: { fontSize: 15 },
-  manualSubmit: { paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
-  manualSubmitText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  endedBanner: { paddingVertical: 10, paddingHorizontal: 20, borderRadius: 10, marginTop: 8 },
-  sectionTitle: { fontSize: 18, fontWeight: '600', paddingHorizontal: 20, marginBottom: 8 },
-  logList: { padding: 16, gap: 10 },
-  logCard: { borderRadius: 10, padding: 14 },
-  logHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  logSession: { fontSize: 13, fontWeight: '600' },
-  logDuration: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  logTime: { fontSize: 13, marginBottom: 2 },
-});

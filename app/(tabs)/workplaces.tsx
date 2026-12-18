@@ -1,191 +1,143 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
+import { ActivityIndicator, View, Pressable } from 'react-native';
+import { useRouter } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
 import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  Pressable,
-  TextInput,
-  SafeAreaView,
-  Alert,
-} from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Workplace } from '@/store/types';
-import { getWorkplaces, addWorkplace, deleteWorkplace } from '@/store/storage';
-import { Colors } from '@/constants/theme';
-
-const colors = Colors.dark;
-const PRESET_COLORS = ['#3498db', '#e74c3c', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c', '#e67e22', '#34495e'];
+  Button,
+  Heading,
+  Copy,
+  Page,
+  Panel,
+  IconButton,
+  ui,
+  confirmAction,
+  useWide,
+} from '@/components/work/ui';
+import { Empty } from '@/components/work/timers';
+import { WorkplaceForm } from '@/components/work/forms';
+import { useWork } from '@/hooks/use-work';
+import { color as c, space as s } from '@/constants/theme';
+import { deleteWorkplace, setArchived } from '@/store/storage';
+import type { Workplace } from '@/store/types';
 
 export default function WorkplacesScreen() {
-  const [workplaces, setWorkplaces] = useState<Workplace[]>([]);
-  const [showForm, setShowForm] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [selectedColor, setSelectedColor] = useState(PRESET_COLORS[0]);
-  const [hourlyRate, setHourlyRate] = useState('');
+  const { data, reload } = useWork();
   const router = useRouter();
-
-  const loadData = useCallback(async () => {
-    setWorkplaces(await getWorkplaces());
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-    }, [loadData])
-  );
-
-  const handleAdd = async () => {
-    const trimmed = newName.trim();
-    if (!trimmed) return;
-    const rate = hourlyRate.trim() ? parseFloat(hourlyRate) : null;
-    await addWorkplace(trimmed, selectedColor, Number.isFinite(rate) ? rate : null);
-    setNewName('');
-    setHourlyRate('');
-    setShowForm(false);
-    setSelectedColor(PRESET_COLORS[0]);
-    await loadData();
-  };
-
-  const handleDelete = (wp: Workplace) => {
-    Alert.alert(
-      'Delete Workplace',
-      `Delete "${wp.name}" and all its tasks?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteWorkplace(wp.id);
-            await loadData();
-          },
-        },
-      ]
+  const wide = useWide();
+  const [adding, setAdding] = useState(false);
+  if (!data)
+    return (
+      <Page>
+        <ActivityIndicator />
+      </Page>
     );
-  };
-
+  const archive = (wp: Workplace) =>
+    confirmAction(
+      'Archive workplace?',
+      'This pauses its running timers and hides it from Timers. You can restore it here. Your hours and earnings stay in Analysis.',
+      'Archive',
+      async () => {
+        await setArchived(wp.id, true);
+        await reload();
+      },
+    );
+  const remove = (wp: Workplace) =>
+    confirmAction(
+      'Delete workplace?',
+      `This permanently deletes “${wp.name}” and all its tasks and time logs.`,
+      'Delete workplace',
+      async () => {
+        await deleteWorkplace(wp.id);
+        await reload();
+      },
+    );
+  const create = (
+    <Button
+      label={wide || !data.workplaces.length ? 'New workplace' : 'New'}
+      icon="plus"
+      onPress={() => setAdding(true)}
+    />
+  );
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Workplaces</Text>
-        <Pressable
-          style={[styles.addBtn, { backgroundColor: colors.tint }]}
-          onPress={() => setShowForm(!showForm)}
-        >
-          <Text style={styles.addBtnText}>{showForm ? 'Cancel' : '+ New'}</Text>
-        </Pressable>
-      </View>
-
-      {showForm && (
-        <View style={[styles.form, { backgroundColor: '#1e2022' }]}>
-          <TextInput
-            style={[styles.input, { color: colors.text, borderColor: colors.icon }]}
-            placeholder="Workplace name"
-            placeholderTextColor={colors.icon}
-            value={newName}
-            onChangeText={setNewName}
-            autoFocus
-          />
-          <TextInput
-            style={[styles.input, { color: colors.text, borderColor: colors.icon }]}
-            placeholder="Hourly rate (optional)"
-            placeholderTextColor={colors.icon}
-            keyboardType="decimal-pad"
-            value={hourlyRate}
-            onChangeText={setHourlyRate}
-          />
-          <View style={styles.colorRow}>
-            {PRESET_COLORS.map((c) => (
-              <Pressable
-                key={c}
-                style={[
-                  styles.colorDot,
-                  { backgroundColor: c },
-                  selectedColor === c && styles.colorDotSelected,
-                ]}
-                onPress={() => setSelectedColor(c)}
-              />
-            ))}
-          </View>
-          <Pressable style={[styles.createBtn, { backgroundColor: selectedColor }]} onPress={handleAdd}>
-            <Text style={styles.createBtnText}>Create Workplace</Text>
-          </Pressable>
-        </View>
-      )}
-
-      <FlatList
-        data={workplaces}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={workplaces.length === 0 ? styles.listEmpty : styles.list}
-        renderItem={({ item }) => (
-          <Pressable
-            style={[styles.card, { borderLeftColor: item.color, backgroundColor: '#1e2022' }]}
-            onPress={() => router.push(`/workplace/${item.id}`)}
-            onLongPress={() => handleDelete(item)}
-          >
-            <View style={[styles.colorStrip, { backgroundColor: item.color }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardName, { color: colors.text }]}>{item.name}</Text>
-              {item.hourlyRate != null && (
-                <Text style={[styles.cardRate, { color: colors.icon }]}>${item.hourlyRate}/hr</Text>
+    <Page>
+      <Heading large title="Workplaces" action={data.workplaces.length > 0 && create} />
+      {[false, true].map((archived) => {
+        const group = data.workplaces.filter((w) => !!w.archived === archived);
+        if (!group.length && (archived || data.workplaces.length)) return null;
+        return (
+          <View key={String(archived)} style={ui.group}>
+            {archived && <Heading title="Archived" />}
+            <Panel>
+              {group.length ? (
+                group.map((wp, i) => (
+                  <View key={wp.id}>
+                    {i > 0 && <View style={ui.divider} />}
+                    <View style={[ui.row, { paddingHorizontal: s.md, gap: 0 }]}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => router.push(`/workplace/${wp.id}`)}
+                        onLongPress={() => (archived ? remove(wp) : archive(wp))}
+                        style={({ pressed }) => [
+                          ui.row,
+                          {
+                            flex: 1,
+                            paddingVertical: s.xl,
+                            paddingHorizontal: s.sm,
+                            opacity: pressed ? 0.65 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={[ui.target, { backgroundColor: c.canvas }]}>
+                          <Feather name="briefcase" size={23} color={wp.color} />
+                        </View>
+                        <View style={{ flex: 1, gap: s.xs }}>
+                          <Copy kind="name">{wp.name}</Copy>
+                          <Copy tone={c.slate}>
+                            {wp.hourlyRate == null
+                              ? 'No default rate'
+                              : '$' + wp.hourlyRate + '/hr'}
+                          </Copy>
+                        </View>
+                        <Feather name="chevron-right" color={c.slate} size={20} />
+                      </Pressable>
+                      {archived ? (
+                        <>
+                          <IconButton
+                            name="rotate-ccw"
+                            label={'Restore ' + wp.name}
+                            onPress={async () => {
+                              await setArchived(wp.id, false);
+                              await reload();
+                            }}
+                          />
+                          <IconButton
+                            name="trash-2"
+                            label={'Delete ' + wp.name}
+                            onPress={() => remove(wp)}
+                          />
+                        </>
+                      ) : (
+                        <IconButton
+                          name="archive"
+                          label={'Archive ' + wp.name}
+                          onPress={() => archive(wp)}
+                        />
+                      )}
+                    </View>
+                  </View>
+                ))
+              ) : (
+                <Empty
+                  title="Add your first workplace"
+                  description="Choose a name, a color and an optional hourly rate for new tasks."
+                  action={create}
+                />
               )}
-            </View>
-            <Text style={[styles.arrow, { color: colors.icon }]}>›</Text>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={[styles.emptyText, { color: colors.icon }]}>
-              No workplaces yet. Tap "+ New" to create one.
-            </Text>
+            </Panel>
           </View>
-        }
-      />
-    </SafeAreaView>
+        );
+      })}
+      {adding && <WorkplaceForm onClose={() => setAdding(false)} onSaved={reload} />}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 54,
-    paddingBottom: 8,
-  },
-  title: { fontSize: 28, fontWeight: '700' },
-  addBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8 },
-  addBtnText: { color: '#000', fontWeight: '600' },
-  form: { margin: 16, padding: 16, borderRadius: 12 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    marginBottom: 12,
-  },
-  colorRow: { flexDirection: 'row', gap: 10, marginBottom: 14, flexWrap: 'wrap' },
-  colorDot: { width: 32, height: 32, borderRadius: 16 },
-  colorDotSelected: { borderWidth: 3, borderColor: '#fff', transform: [{ scale: 1.15 }] },
-  createBtn: { paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
-  createBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  list: { padding: 16, gap: 10 },
-  listEmpty: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderLeftWidth: 5,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 2,
-  },
-  colorStrip: { width: 4, height: 30, borderRadius: 2, marginRight: 12 },
-  cardName: { fontSize: 18, fontWeight: '600' },
-  cardRate: { fontSize: 13, marginTop: 2 },
-  arrow: { fontSize: 24 },
-  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },
-  emptyText: { fontSize: 16, textAlign: 'center' },
-});

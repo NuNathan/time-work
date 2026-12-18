@@ -1,22 +1,45 @@
-# Welcome to your Expo app 👋
+# Timework
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+This project uses [Expo SDK 58](https://docs.expo.dev/versions/v58.0.0/) with React Native 0.88. Use Node.js 22.13+ on the 22.x line or 24.3+ on the 24.x line.
+
+## Designing a screen
+
+Start with the [Timework design guide](docs/design.md). It covers the app’s
+visual language, component choices and review checklist. The
+[screen template](docs/ScreenTemplate.tsx) is a working example that stays
+outside the router.
+
+## Tracking and backups
+
+See [Time, earnings and backups](docs/calculations.md) for session corrections,
+rate changes, annual estimates and import behavior. Run `npm test` to check
+these calculations and the timer regressions.
 
 ## Get started
 
 1. Install dependencies
 
    ```bash
-   npm install
+   npm ci
    ```
 
-2. Start the app
+2. Start Expo (you can also use `npm start`)
 
    ```bash
    npx expo start
    ```
 
-In the output, you'll find options to open the app in a
+### Expo Go from WSL 2
+
+Connect your phone to the same local network as your PC, then scan the terminal
+QR code in Expo Go. Press `c` in the terminal to show the code again.
+
+In WSL 2 NAT mode, startup uses Windows Node.js (`node.exe` on your WSL PATH)
+to relay traffic from the Windows LAN address to Metro. Expo detects the address
+and port on each start. Devices on the same subnet can reach the dev server
+until you press Ctrl+C. Use `npx expo start --localhost` to keep it local.
+
+### Ways to open the app
 
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)
 - [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)

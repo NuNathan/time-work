@@ -1,37 +1,28 @@
 {
-  "year": 2025,
-  "location": "Calgary, Alberta, Canada",
-  "federal": {
-    "label": "Federal Tax",
-    "brackets": [
-      { "min": 0, "max": 57375, "rate": 0.15 },
-      { "min": 57375, "max": 114750, "rate": 0.205 },
-      { "min": 114750, "max": 158468, "rate": 0.26 },
-      { "min": 158468, "max": 221708, "rate": 0.29 },
-      { "min": 221708, "max": null, "rate": 0.33 }
-    ],
-    "basicPersonalAmount": 16129
+  "2025": {
+    "federal": [0, 57375, 114750, 177882, 253414],
+    "firstRate": 0.145,
+    "personal": 16129,
+    "minimumPersonal": 14538,
+    "employment": 1471,
+    "alberta": [0, 60000, 151234, 181481, 241974, 362961],
+    "albertaPersonal": 22323,
+    "cppLimit": 71300,
+    "cpp2Limit": 81200,
+    "eiLimit": 65700,
+    "eiRate": 0.0164
   },
-  "provincial": {
-    "label": "Alberta Provincial Tax",
-    "brackets": [
-      { "min": 0, "max": 148269, "rate": 0.10 },
-      { "min": 148269, "max": 177922, "rate": 0.12 },
-      { "min": 177922, "max": 237230, "rate": 0.13 },
-      { "min": 237230, "max": 355845, "rate": 0.14 },
-      { "min": 355845, "max": null, "rate": 0.15 }
-    ],
-    "basicPersonalAmount": 21003
-  },
-  "cpp": {
-    "label": "CPP Contributions",
-    "rate": 0.0595,
-    "maxPensionableEarnings": 71300,
-    "basicExemption": 3500
-  },
-  "ei": {
-    "label": "EI Premiums",
-    "rate": 0.0166,
-    "maxInsurableEarnings": 65700
+  "2026": {
+    "federal": [0, 58523, 117045, 181440, 258482],
+    "firstRate": 0.14,
+    "personal": 16452,
+    "minimumPersonal": 14829,
+    "employment": 1501,
+    "alberta": [0, 61200, 154259, 185111, 246813, 370220],
+    "albertaPersonal": 22769,
+    "cppLimit": 74600,
+    "cpp2Limit": 85000,
+    "eiLimit": 68900,
+    "eiRate": 0.0163
   }
 }
