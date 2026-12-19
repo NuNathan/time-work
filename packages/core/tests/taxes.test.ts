@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { profileProblem, provinceOptions } from '../src/profile';
+import { estimateTaxes } from '../src/taxes';
+import tables from '../src/tax-brackets.json';
+import { annualIncome } from '../src/earnings';
+
+const pay = (amount: number) => new Map([[2026, amount]]);
+function near(actual: number, expected: number) {
+  assert.ok(Math.abs(actual - expected) < 0.005, `${actual} vs ${expected}`);
+}
+
+test('profile validation requires a name, email and supported province or territory', () => {
+  assert.ok(profileProblem('username', 'Alex', 'AB'));
+  assert.ok(profileProblem('a@b.ca', '   ', 'ON'));
+  assert.ok(profileProblem('a@b.ca', 'Alex', 'XX'));
+  assert.ok(profileProblem('a@b.ca', 'Alex', 'constructor'));
+  assert.equal(provinceOptions.length, 13);
+  for (const { value } of provinceOptions)
+    assert.equal(profileProblem('alex+work@example.ca', 'Alex C', value), null);
+});
+
+test('both tax years cover all signup choices, with increasing bracket thresholds', () => {
+  for (const { value } of provinceOptions) {
+    for (const year of [2025, 2026] as const) {
+      const { starts, rates } = tables[year].regions[value];
+      assert.equal(starts.length, rates.length);
+      assert.equal(starts[0], 0);
+      assert.ok(starts.slice(1).every((x, i) => x > starts[i]));
+      for (const amount of [...starts, 500000]) {
+        const t = estimateTaxes(new Map([[year, amount]]), {}, value)!;
+        assert.ok(t.totalTax >= 0 && t.totalTax <= amount);
+        near(t.totalTax + t.netIncome, amount);
+      }
+    }
+    assert.equal(estimateTaxes(new Map([[2024, 40000]]), {}, value), null);
+  }
+});
+
+test('2026 Alberta employment crosses the federal threshold before the provincial one', () => {
+  const t = estimateTaxes(pay(60000), {}, 'AB')!;
+  near(t.cpp, 56500 * 0.0595);
+  near(t.ei, 978);
+  const credits = 2796.75 + 978;
+  near(t.federal, (58523 - 16452 - 1501 - credits) * 0.14 + (59435 - 58523) * 0.205);
+  near(t.provincial, (59435 - 22769 - credits) * 0.08);
+  near(estimateTaxes(pay(2000))!.ei, 0);
+  near(estimateTaxes(pay(2005))!.ei, 5);
+});
+
+test('the BC reduction and Ontario health premium apply at low income', () => {
+  near(estimateTaxes(pay(25000), {}, 'ON')!.provincial, 287.1);
+  near(estimateTaxes(pay(25000), {}, 'BC')!.provincial, 0);
+  near(
+    estimateTaxes(pay(30000), {}, 'BC')!.provincial,
+    (29735 - 13216 - 26500 * 0.0495 - 489) * 0.056 - 690 + (29735 - 25570) * 0.0356,
+  );
+});
+
+test('Quebec applies the pension and insurance caps, worker deduction and abatement', () => {
+  const t = estimateTaxes(pay(120000), {}, 'QC')!;
+  near(t.cpp, 0);
+  near(t.qpp, 4895.3);
+  near(t.ei, 895.7);
+  near(t.qpip, 442.9);
+  near(
+    t.provincial,
+    (54345 - 18952) * 0.14 + (108680 - 54345) * 0.19 + (120000 - 1127 - 1450 - 108680) * 0.24,
+  );
+  near(
+    t.federal,
+    ((58523 - 16452 - 1501 - 3768.3 - 895.7 - 442.9) * 0.14 +
+      (117045 - 58523) * 0.205 +
+      (118873 - 117045) * 0.26) *
+      0.835,
+  );
+  const business = estimateTaxes(pay(120000), { self: pay(120000) }, 'QC')!;
+  near(business.qpp, t.qpp * 2);
+  near(business.ei, 0);
+  near(business.qpip, 103000 * 0.00764);
+});
+
+test('declared Quebec tips respect non-insurable employment', () => {
+  const { add, income, split } = annualIncome();
+  add(2026, 20000);
+  add(2026, 5000, 'noEi', true);
+  add(2026, 5000, 'employee', true);
+  const qc = estimateTaxes(income, split, 'QC')!;
+  near(qc.ei, 25000 * 0.013);
+  near(qc.qpp, 26500 * 0.063);
+  const ab = estimateTaxes(income, split, 'AB')!;
+  near(ab.ei, 20000 * 0.0163);
+  near(ab.cpp, 16500 * 0.0595);
+});

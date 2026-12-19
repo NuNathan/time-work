@@ -1,0 +1,19 @@
+{
+  "name": "@timework/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tax-brackets.json": "./src/tax-brackets.json",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "@types/node": "^26.6.12"
+  }
+}
