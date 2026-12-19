@@ -1,23 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from 'convex/react';
-import { ConvexError } from 'convex/values';
+import { reason } from '../records';
+import { Plan, type Draft } from './Plan';
 import { api } from '@backend/_generated/api';
-import {
-  newId,
-  typicalCategories,
-  useBudget,
-  type BudgetDoc,
-  type BudgetScope,
-  type Category,
-} from '../budget-data';
+import { useBudget, type BudgetScope, type Category } from '../budget-data';
 import { dayLabel, dayOf, money, monthLong, monthOf, parseMoney, shiftMonth } from '../format';
-import { Empty, Icon, PageHead, Stat, Tabs } from '../ui';
+import { Empty, Icon, PageHead, Tabs } from '../ui';
 import { useViewer } from '../viewer';
-
-const reason = (e: unknown) =>
-  e instanceof ConvexError
-    ? String(e.data)
-    : 'Couldn’t reach the server. Check your connection and try again.';
 
 export function BudgetScopeTabs({
   scope,
@@ -42,306 +31,70 @@ export function BudgetScopeTabs({
 }
 
 export function Budget() {
-  const { household } = useViewer();
+  const { household, me } = useViewer();
   const [chosen, setScope] = useState<BudgetScope>('me');
+  const [log, setLog] = useState(false);
   const scope = household ? chosen : 'me';
   const state = useBudget(scope);
+  // Keep each owner's unfinished edits while looking at the spending log or another plan.
+  const owner = scope === 'household' && household ? household.id : me.id;
+  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
+  const draft = drafts[owner];
+  const categories = state.budget?.categories ?? [];
+
   return (
-    <div className="page">
-      <PageHead title="Budget">
-        Plan each month’s take-home pay, then record spending to see how the month is going.
-        {scope === 'household' && ' Everyone in the household can see and change this budget.'}
-      </PageHead>
-      <div className="filters">
+    <div className="page budget-page">
+      <div className="budget-head">
+        <PageHead title="Budget" />
         <BudgetScopeTabs scope={scope} onChange={setScope} />
+      </div>
+      <div className="budget-views" role="group" aria-label="Budget view">
+        <button aria-pressed={!log} onClick={() => setLog(false)}>
+          Monthly plan
+        </button>
+        <button aria-pressed={log} onClick={() => setLog(true)}>
+          Spending log
+        </button>
+        {scope === 'household' && (
+          <span className="muted small">Everyone in this household can edit the budget.</span>
+        )}
       </div>
       {state.loading ? (
         <p className="muted">Loading budget…</p>
       ) : (
         <>
-          <Plan key={scope} scope={scope} state={state} />
-          {state.budget && state.budget.categories.length > 0 && (
-            <Spending scope={scope} categories={state.budget.categories} />
-          )}
+          <div hidden={log}>
+            <Plan
+              key={owner}
+              scope={scope}
+              state={state}
+              draft={draft}
+              onChange={(value) => setDrafts((current) => ({ ...current, [owner]: value }))}
+            />
+          </div>
+          {log &&
+            (categories.length ? (
+              <>
+                {draft && (
+                  <p className="note-box">
+                    The log uses your saved plan. Your edits are still in Monthly plan.
+                  </p>
+                )}
+                <Spending key={owner} scope={scope} categories={categories} />
+              </>
+            ) : (
+              <Empty title="Save a category first">
+                <p className="muted">
+                  Add categories to your monthly plan to start recording spending.
+                </p>
+                <button className="button" onClick={() => setLog(false)}>
+                  Go to monthly plan
+                </button>
+              </Empty>
+            ))}
         </>
       )}
     </div>
-  );
-}
-
-type State = ReturnType<typeof useBudget>;
-
-function Plan({ scope, state }: { scope: BudgetScope; state: State }) {
-  const save = useMutation(api.budgets.save);
-  const initial: BudgetDoc = state.budget ?? {
-    income: { source: 'tracked' },
-    categories: [],
-  };
-  const [source, setSource] = useState(initial.income.source);
-  const [gross, setGross] = useState(
-    initial.income.source === 'manual' ? String(initial.income.gross) : '',
-  );
-  const [taxes, setTaxes] = useState(
-    initial.income.source === 'manual' ? String(initial.income.taxes) : '',
-  );
-  const [cats, setCats] = useState<(Category & { text: string })[]>(
-    initial.categories.map((c) => ({ ...c, text: String(c.amount) })),
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
-
-  const manualGross = parseMoney(gross);
-  const manualTaxes = parseMoney(taxes);
-  const g = source === 'manual' ? (manualGross ?? 0) : state.tracked.gross;
-  const t = source === 'manual' ? (manualTaxes ?? 0) : state.tracked.taxes;
-  const net = Math.max(0, g - t);
-  const amounts = cats.map((c) => parseMoney(c.text));
-  const planned = amounts.reduce<number>((a, v) => a + (v ?? 0), 0);
-  const saving = cats.reduce((a, c, i) => a + (c.kind === 'saving' ? (amounts[i] ?? 0) : 0), 0);
-  const left = net - planned;
-  const invalid =
-    amounts.some((v) => v === null) ||
-    cats.some((c) => !c.name.trim()) ||
-    (source === 'manual' && (manualGross === null || manualTaxes === null));
-
-  function edit(i: number, change: Partial<Category & { text: string }>) {
-    setSaved(false);
-    setCats(cats.map((c, j) => (j === i ? { ...c, ...change } : c)));
-  }
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (invalid) return;
-    setBusy(true);
-    setError('');
-    try {
-      await save({
-        scope,
-        budget: {
-          income:
-            source === 'manual'
-              ? { source: 'manual', gross: manualGross!, taxes: manualTaxes! }
-              : { source: 'tracked' },
-          categories: cats.map((c, i) => ({
-            id: c.id,
-            name: c.name.trim(),
-            kind: c.kind,
-            amount: amounts[i]!,
-          })),
-        },
-      });
-      setSaved(true);
-    } catch (err) {
-      setError(reason(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} style={{ display: 'grid', gap: 20 }}>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Monthly income</h2>
-          <Tabs
-            label="Income source"
-            value={source}
-            onChange={(v) => {
-              setSaved(false);
-              setSource(v);
-            }}
-            options={[
-              { value: 'tracked', label: 'From logged work' },
-              { value: 'manual', label: 'Enter amounts' },
-            ]}
-          />
-        </div>
-        {source === 'tracked' ? (
-          <p className="muted small">
-            {state.tracked.gross
-              ? `${state.tracked.basis}${scope === 'household' ? ', for everyone in the household' : ''}. Tax is estimated on that pace for a full year.`
-              : 'No work logged in the last three full months. Enter amounts instead, or log work on the My work page.'}
-          </p>
-        ) : (
-          <div className="row" style={{ alignItems: 'end' }}>
-            <label className="field">
-              Gross pay per month
-              <input
-                inputMode="decimal"
-                value={gross}
-                onChange={(e) => {
-                  setSaved(false);
-                  setGross(e.target.value);
-                }}
-                placeholder="$0"
-              />
-            </label>
-            <label className="field">
-              Tax and deductions per month
-              <input
-                inputMode="decimal"
-                value={taxes}
-                onChange={(e) => {
-                  setSaved(false);
-                  setTaxes(e.target.value);
-                }}
-                placeholder="$0"
-              />
-            </label>
-          </div>
-        )}
-        <div className="stats">
-          <Stat label="Gross pay" value={money(g)} />
-          <Stat label="Tax and deductions" value={money(t)} />
-          <Stat label="Take-home" value={money(net)} />
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Plan</h2>
-          <span className={left < 0 ? 'error small' : 'muted small'}>
-            {left < 0
-              ? `${money(-left)} over your take-home pay`
-              : `${money(left)} of take-home pay not yet planned`}
-          </span>
-        </div>
-        {cats.length === 0 ? (
-          <Empty title="No categories yet">
-            <p className="muted">
-              Start from a typical split of {money(net)} take-home pay and adjust it, or add your
-              own categories.
-            </p>
-            <div className="row">
-              <button
-                type="button"
-                className="button"
-                onClick={() =>
-                  setCats(
-                    typicalCategories(net).map((c) => ({
-                      ...c,
-                      text: String(c.amount),
-                    })),
-                  )
-                }
-              >
-                Start from a typical split
-              </button>
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() =>
-                  setCats([
-                    {
-                      id: newId(),
-                      name: '',
-                      kind: 'spending',
-                      amount: 0,
-                      text: '',
-                    },
-                  ])
-                }
-              >
-                Add a category
-              </button>
-            </div>
-          </Empty>
-        ) : (
-          <>
-            <div className="cat-row muted small" aria-hidden="true">
-              <span>Category</span>
-              <span>Type</span>
-              <span style={{ textAlign: 'right' }}>Per month</span>
-              <span />
-            </div>
-            {cats.map((c, i) => (
-              <div className="cat-row" key={c.id}>
-                <input
-                  aria-label="Category name"
-                  value={c.name}
-                  maxLength={40}
-                  onChange={(e) => edit(i, { name: e.target.value })}
-                  placeholder="Category name"
-                />
-                <select
-                  aria-label={`Type of ${c.name || 'category'}`}
-                  value={c.kind}
-                  onChange={(e) => edit(i, { kind: e.target.value as Category['kind'] })}
-                >
-                  <option value="spending">Spending</option>
-                  <option value="saving">Saving</option>
-                </select>
-                <input
-                  className="amount"
-                  aria-label={`Monthly amount for ${c.name || 'category'}`}
-                  inputMode="decimal"
-                  value={c.text}
-                  onChange={(e) => edit(i, { text: e.target.value })}
-                  aria-invalid={amounts[i] === null}
-                  style={amounts[i] === null ? { borderColor: 'var(--danger)' } : undefined}
-                />
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={`Remove ${c.name || 'category'}`}
-                  onClick={() => {
-                    setSaved(false);
-                    setCats(cats.filter((_, j) => j !== i));
-                  }}
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            ))}
-            <div className="row">
-              <button
-                type="button"
-                className="button quiet small"
-                onClick={() =>
-                  setCats([
-                    ...cats,
-                    {
-                      id: newId(),
-                      name: '',
-                      kind: 'spending',
-                      amount: 0,
-                      text: '',
-                    },
-                  ])
-                }
-              >
-                <Icon name="plus" size={16} /> Add a category
-              </button>
-            </div>
-            <div className="stats">
-              <Stat label="Planned spending" value={money(planned - saving)} />
-              <Stat
-                label="Planned saving"
-                value={money(saving)}
-                note={net ? `${Math.round((saving / net) * 100)}% of take-home` : undefined}
-              />
-              <Stat label="Not yet planned" value={money(Math.max(0, left))} />
-            </div>
-          </>
-        )}
-        {error && <p className="error small">{error}</p>}
-        <div className="row">
-          <button className="button" disabled={busy || invalid}>
-            {busy ? 'Saving…' : 'Save budget'}
-          </button>
-          {saved && (
-            <span className="muted small" role="status">
-              Budget saved
-            </span>
-          )}
-          {invalid && cats.length > 0 && (
-            <span className="muted small">
-              Give each category a name and an amount like 250 or 99.50.
-            </span>
-          )}
-        </div>
-      </section>
-    </form>
   );
 }
 
@@ -353,7 +106,8 @@ function Spending({ scope, categories }: { scope: BudgetScope; categories: Categ
   const remove = useMutation(api.budgets.removeExpense);
   const today = dayOf(new Date(now));
   const [day, setDay] = useState(today);
-  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? '');
+  const [selected, setCategoryId] = useState('');
+  const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0].id;
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');

@@ -82,6 +82,25 @@ const paths = {
   ),
   left: <polyline points="15 18 9 12 15 6" />,
   right: <polyline points="9 18 15 12 9 6" />,
+  more: (
+    <g fill="currentColor" stroke="none">
+      <circle cx="5" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="19" cy="12" r="1.8" />
+    </g>
+  ),
+  wallet: (
+    <>
+      <path d="M19 8V4a1 1 0 0 0-1.2-1L5 5.5A2.5 2.5 0 0 0 3 8v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a1 1 0 0 0-1-1H3" />
+      <path d="M21 12h-4a2 2 0 0 0 0 4h4" />
+    </>
+  ),
+  savings: (
+    <>
+      <path d="M5 8a9 9 0 0 1 10-2l4-2-1 4q1.5 1 2 3h2v5h-3l-2 2v3h-3v-2H9v2H6v-4a7 7 0 0 1-2-6 5 5 0 0 1 1-3ZM4 12q-3 0-3-3M9 8h3M16 11h.1" />
+    </>
+  ),
+  edit: <path d="M15 5l4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15Z" />,
   plus: (
     <>
       <line x1="12" y1="5" x2="12" y2="19" />

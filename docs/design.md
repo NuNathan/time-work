@@ -243,3 +243,11 @@ adds household and budget views. It shares the phone app's palette and Manrope, 
   The workplace colors and employment types come from
   [colors.ts](../packages/core/src/colors.ts) and
   [employment.ts](../packages/core/src/employment.ts), shared with the app.
+- **Budget** has two tabs, **Monthly plan** and **Spending log**, for the
+  personal or household budget. The plan groups categories under Spending
+  and Savings, each row showing its share of take-home pay. The summary panel
+  shows take-home, the split and what's left to plan (or over budget). It
+  stays beside the list on wide screens and moves above it on narrow ones.
+  Moving or removing a category is in the row's **⋯** menu. Edits stay in a
+  draft per budget until **Save budget**, so switching tabs or budgets
+  doesn't lose them. Save only appears once something has changed.

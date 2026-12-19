@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ConvexAuthProvider } from '@convex-dev/auth/react';
 import '@fontsource-variable/manrope';
 import './styles.css';
+import './plan.css';
 import { api } from '@backend/_generated/api';
 import { convex } from './data';
 import { App } from './App';

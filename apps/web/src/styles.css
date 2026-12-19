@@ -746,36 +746,6 @@ tfoot td {
   color: var(--violet-deep);
 }
 
-/* Category editor */
-.cat-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 130px 140px 34px;
-  gap: 8px;
-  align-items: center;
-}
-.cat-row input,
-.cat-row select {
-  height: 38px;
-  width: 100%;
-  padding: 0 10px;
-  border: 1px solid var(--edge);
-  border-radius: var(--radius-field);
-  background: var(--paper);
-  font-weight: 600;
-}
-.cat-row input.amount {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 560px) {
-  .cat-row {
-    grid-template-columns: minmax(0, 1fr) 110px 34px;
-  }
-  .cat-row select {
-    display: none;
-  }
-}
-
 .sankey-wrap {
   background: var(--paper);
   border: 1px solid var(--edge);
