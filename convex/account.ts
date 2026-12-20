@@ -5,6 +5,7 @@ import { components, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { syncTables } from './schema';
 import { deleteBudget, leaveHousehold } from './households';
+import { forgetTwoFactor } from './twoFactor';
 
 // Rows deleted per transaction. A larger account continues in scheduled runs.
 const BATCH = 500;
@@ -20,6 +21,7 @@ async function eraseAccount(ctx: MutationCtx, userId: Id<'users'>) {
       sessionIds: sessions.map((s) => s.sessionId),
     });
   await ctx.runMutation(components.authUsername.public.deleteUsername, { userId });
+  await forgetTwoFactor(ctx, userId);
   await leaveHousehold(ctx, userId);
   await deleteBudget(ctx, userId);
   if (await ctx.db.get('users', userId)) await ctx.db.delete('users', userId);

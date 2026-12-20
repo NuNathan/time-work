@@ -4,9 +4,9 @@ import { BrowserWork, BrowserWorkContext } from './browser-work';
 import { useMemo, useState, type FormEvent } from 'react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
-import { useSignInWithUsernamePassword } from '@convex-dev/auth/methods/username-password/react';
 import { authMessage } from './auth-message';
-import type { Person } from './data';
+import { forgetFeeds, type Person } from './data';
+import { offerTwoFactorAfterSignUp, TwoFactorOffer, twoFactorOfferPending } from './two-factor';
 import { Icon, Logo, Select, Tabs, type IconName } from './ui';
 import { ViewerContext, useNow, useRoute, useViewer, type Scope, type Viewer } from './viewer';
 import { Overview } from './pages/Overview';
@@ -109,6 +109,7 @@ function Shell({
       ? 'work'
       : requested;
   const now = useNow();
+  const [offerTwoFactor, setOfferTwoFactor] = useState(() => !exitLocal && twoFactorOfferPending());
   const household = useQuery(api.households.mine, exitLocal ? 'skip' : {}) ?? null;
   const [chosen, setScope] = useState<Scope>(me.id);
   const people: Person[] = useMemo(() => {
@@ -187,11 +188,35 @@ function Shell({
           </nav>
           <div className="rail-foot small">
             <span>{exitLocal ? 'Saved in this browser only' : 'Signed in as ' + me.fullName}</span>
+            {!exitLocal && <SignOutButton />}
           </div>
         </aside>
         <main className="main">{page}</main>
+        {offerTwoFactor && <TwoFactorOffer onClose={() => setOfferTwoFactor(false)} />}
       </div>
     </ViewerContext.Provider>
+  );
+}
+
+function SignOutButton() {
+  const { signOut } = useAuthActions();
+  const [busy, setBusy] = useState(false);
+
+  async function handleSignOut() {
+    setBusy(true);
+    try {
+      await signOut();
+      forgetFeeds();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button type="button" className="rail-signout" disabled={busy} onClick={handleSignOut}>
+      <Icon name="signOut" />
+      {busy ? 'Signing out…' : 'Sign out'}
+    </button>
   );
 }
 
@@ -219,12 +244,30 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
   const [fullName, setFullName] = useState('');
   const [province, setProvince] = useState<Province>('AB');
   const [confirmation, setConfirmation] = useState('');
-  const { signIn, pending: signingIn } = useSignInWithUsernamePassword(api.auth);
+  const signIn = useMutation(api.auth.signIn);
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const busy = signingIn || signingUp;
+  // Set once the password is right on an account with two-step verification.
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const busy = signingUp;
+
+  if (challenge) {
+    return (
+      <AuthLayout>
+        <CodeStep
+          challenge={challenge}
+          onRestart={(message) => {
+            setChallenge(null);
+            setPassword('');
+            setError(message);
+          }}
+        />
+      </AuthLayout>
+    );
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || !email.trim() || !password) return;
@@ -240,15 +283,137 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
       const result =
         mode === 'up'
           ? await signUp({ email: address, password, fullName, province })
-          : await signIn({ username: address, password });
+          : await signIn({ email: address, password });
       if (result.status === 'error') return setError(authMessage(result.userError));
-      if (mode === 'up') await setSession(result.tokens);
+      if (result.status === 'needsCode') {
+        setChallenge(result.challenge);
+        return;
+      }
+      if (mode === 'up') {
+        offerTwoFactorAfterSignUp();
+      }
+      await setSession(result.tokens);
     } catch {
       setError('Couldn’t complete sign-in. Check your connection and try again.');
     } finally {
       setSigningUp(false);
     }
   }
+  return (
+    <AuthLayout>
+      <form onSubmit={submit}>
+        <h2>{mode === 'in' ? 'Sign in' : 'Create an account'}</h2>
+        <Tabs
+          label="Sign in or create an account"
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            setPassword('');
+            setConfirmation('');
+            setError('');
+          }}
+          options={[
+            { value: 'in', label: 'Sign in' },
+            { value: 'up', label: 'Create account' },
+          ]}
+        />
+        <p className="muted small">
+          {mode === 'in'
+            ? 'Use the email and password from the Timework phone app.'
+            : 'Use the same account on the web and phone to keep your work in sync.'}
+        </p>
+        {mode === 'up' && (
+          <label className="field">
+            Full name
+            <input
+              required
+              maxLength={80}
+              autoComplete="name"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+            />
+          </label>
+        )}
+        <label className="field">
+          Email
+          <input
+            type="email"
+            required
+            maxLength={100}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoFocus
+          />
+        </label>
+        <label className="field">
+          Password
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
+          />
+        </label>
+        {mode === 'up' && (
+          <>
+            <label className="field">
+              Confirm password
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmation}
+                onChange={(e) => setConfirmation(e.target.value)}
+                required
+              />
+            </label>
+            <label className="field">
+              Province or territory of residence
+              <select value={province} onChange={(e) => setProvince(e.target.value as Province)}>
+                {provinceOptions.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="muted small">
+              Use at least 10 characters for your password. Your province determines your tax
+              estimate.
+            </p>
+            <p className="muted small">
+              Next, you can turn on two-step verification. Signing in will then also ask for a code
+              from an authenticator app on your phone.
+            </p>
+          </>
+        )}
+        {error && (
+          <p className="error small" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="button" disabled={busy || !email.trim() || !password}>
+          {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
+        </button>
+        <button className="button secondary" type="button" onClick={beginLocal}>
+          Continue without an account
+        </button>
+        <p className="muted small">
+          Local work stays in this browser. Anyone using this browser profile can open it.
+        </p>
+        {localError && (
+          <p className="error small" role="alert">
+            {localError}
+          </p>
+        )}
+      </form>
+    </AuthLayout>
+  );
+}
+
+function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="auth">
       <section className="auth-art">
@@ -265,112 +430,94 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
         </div>
         <span className="sun" aria-hidden="true" />
       </section>
-      <section className="auth-form">
-        <form onSubmit={submit}>
-          <h2>{mode === 'in' ? 'Sign in' : 'Create an account'}</h2>
-          <Tabs
-            label="Sign in or create an account"
-            value={mode}
-            onChange={(m) => {
-              setMode(m);
-              setPassword('');
-              setConfirmation('');
-              setError('');
-            }}
-            options={[
-              { value: 'in', label: 'Sign in' },
-              { value: 'up', label: 'Create account' },
-            ]}
-          />
-          <p className="muted small">
-            {mode === 'in'
-              ? 'Use the email and password from the Timework phone app.'
-              : 'Use the same account on the web and phone to keep your work in sync.'}
-          </p>
-          {mode === 'up' && (
-            <label className="field">
-              Full name
-              <input
-                required
-                maxLength={80}
-                autoComplete="name"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
-            </label>
-          )}
-          <label className="field">
-            Email
-            <input
-              type="email"
-              required
-              maxLength={100}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            Password
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
-            />
-          </label>
-          {mode === 'up' && (
-            <>
-              <label className="field">
-                Confirm password
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmation}
-                  onChange={(e) => setConfirmation(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                Province or territory of residence
-                <select value={province} onChange={(e) => setProvince(e.target.value as Province)}>
-                  {provinceOptions.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="muted small">
-                Use at least 10 characters for your password. Your province determines your tax
-                estimate.
-              </p>
-            </>
-          )}
-          {error && (
-            <p className="error small" role="alert">
-              {error}
-            </p>
-          )}
-          <button className="button" disabled={busy || !email.trim() || !password}>
-            {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
-          </button>
-          <button className="button secondary" type="button" onClick={beginLocal}>
-            Continue without an account
-          </button>
-          <p className="muted small">
-            Local work stays in this browser. Anyone using this browser profile can open it.
-          </p>
-          {localError && (
-            <p className="error small" role="alert">
-              {localError}
-            </p>
-          )}
-        </form>
-      </section>
+      <section className="auth-form">{children}</section>
     </div>
+  );
+}
+
+/** The second sign-in step: a code from the authenticator app, or a recovery code. */
+function CodeStep({
+  challenge,
+  onRestart,
+}: {
+  challenge: string;
+  onRestart: (message: string) => void;
+}) {
+  const signInWithCode = useMutation(api.auth.signInWithCode);
+  const { setSession } = useAuthActions();
+  const [recovery, setRecovery] = useState(false);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !code.trim()) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await signInWithCode({ challenge, code });
+      if (result.status === 'complete') {
+        await setSession(result.tokens);
+        return;
+      }
+      if (result.userError.error === 'EXPIRED') {
+        onRestart(authMessage(result.userError));
+        return;
+      }
+      setCode('');
+      setError(authMessage(result.userError));
+    } catch {
+      setError('Couldn’t complete sign-in. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleRecovery() {
+    setRecovery(!recovery);
+    setCode('');
+    setError('');
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <h2>Two-step verification</h2>
+      <p className="muted small">
+        {recovery
+          ? 'Enter one of the recovery codes you saved when you turned on two-step verification. Each code works once.'
+          : 'Enter the 6-digit code from your authenticator app.'}
+      </p>
+      <label className="field">
+        {recovery ? 'Recovery code' : 'Code'}
+        <input
+          key={recovery ? 'recovery' : 'app'}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          autoComplete="one-time-code"
+          inputMode={recovery ? 'text' : 'numeric'}
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={recovery ? 16 : 9}
+          autoFocus
+        />
+      </label>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="button" disabled={busy || !code.trim()}>
+        {busy ? 'One moment…' : 'Verify'}
+      </button>
+      <button className="button quiet" type="button" onClick={toggleRecovery}>
+        {recovery ? 'Use a code from the app' : 'Use a recovery code instead'}
+      </button>
+      <button className="button quiet" type="button" onClick={() => onRestart('')}>
+        Back to sign in
+      </button>
+    </form>
   );
 }

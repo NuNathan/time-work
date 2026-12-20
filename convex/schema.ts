@@ -97,6 +97,31 @@ const budgetOwner = v.union(v.id('users'), v.id('households'));
 
 export default defineSchema({
   users: defineTable({ fullName: v.string(), province }),
+  // Two-step verification. `secret` is the authenticator app's shared key,
+  // encrypted with the TWO_FACTOR_KEY environment variable (see
+  // encryptSecret in packages/core/src/two-factor.ts). `enabled` stays false until the person confirms setup with a
+  // code. `lastStep` is the time step of the last accepted code, so a code
+  // can't be used twice.
+  twoFactor: defineTable({
+    userId: v.id('users'),
+    secret: v.string(),
+    enabled: v.boolean(),
+    lastStep: v.optional(v.number()),
+  }).index('by_user', ['userId']),
+  // Unused recovery codes as SHA-256 hashes. A code is deleted when used.
+  recoveryCodes: defineTable({
+    userId: v.id('users'),
+    hash: v.string(),
+  }).index('by_user_hash', ['userId', 'hash']),
+  // A sign-in that passed the password and waits for a code. `hash` is the
+  // SHA-256 of the token the client holds. At most one per person.
+  signInChallenges: defineTable({
+    userId: v.id('users'),
+    hash: v.string(),
+    expiresAt: v.number(),
+  })
+    .index('by_hash', ['hash'])
+    .index('by_user', ['userId']),
   households: defineTable({
     name: v.string(),
     owner: v.id('users'),

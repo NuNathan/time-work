@@ -4,10 +4,7 @@ import { View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useMutation, useQuery } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
-import {
-  useSignInWithUsernamePassword,
-  type useSignUpWithUsernamePassword,
-} from '@convex-dev/auth/methods/username-password/react';
+import type { FunctionReturnType } from 'convex/server';
 import { api } from '@backend/_generated/api';
 import { color as c, space as s } from '@/constants/theme';
 import { countPending } from '@/store/sync-engine';
@@ -15,11 +12,11 @@ import { leaveAccount } from '@/store/mode';
 import { Button, Copy, Field, Panel, Sheet, Options, confirmAction, ui } from './ui';
 import { syncAvailable, useMode, useSyncStatus } from './sync';
 
-type SignUpResult = Awaited<ReturnType<ReturnType<typeof useSignUpWithUsernamePassword>['signUp']>>;
-type SignInResult = Awaited<ReturnType<ReturnType<typeof useSignInWithUsernamePassword>['signIn']>>;
+type Failure<F> = Extract<F, { status: 'error' }> extends { userError: infer E } ? E : never;
 type AuthError =
-  | Extract<SignUpResult, { status: 'error' }>['userError']
-  | Extract<SignInResult, { status: 'error' }>['userError'];
+  | Failure<FunctionReturnType<typeof api.auth.signUp>>
+  | Failure<FunctionReturnType<typeof api.auth.signIn>>
+  | Failure<FunctionReturnType<typeof api.auth.signInWithCode>>;
 
 function message(error: AuthError): string {
   switch (error.error) {
@@ -41,10 +38,12 @@ function message(error: AuthError): string {
       return 'Remove the spaces before or after your password.';
     case 'PASSWORD_TOO_COMMON':
       return 'That password is too common. Choose a less predictable one.';
+    case 'WRONG_CODE':
+      return 'That code didn’t work. Enter the current code from your authenticator app, or a recovery code.';
+    case 'EXPIRED':
+      return 'Sign-in timed out. Enter your password again.';
     case 'RATE_LIMITED':
       return `Too many attempts. Try again in ${Math.ceil(error.retryAfterMs / 1000)} seconds.`;
-    case 'OTHER_ERROR':
-      return 'Couldn’t reach the server. Check your connection and try again.';
     default:
       error satisfies never;
       return 'Something went wrong. Try again.';
@@ -63,13 +62,31 @@ export function AuthSheet({ mode, onClose }: { mode: 'up' | 'in'; onClose: () =>
   const [province, setProvince] = useState<Province>('AB');
   const [confirmation, setConfirmation] = useState('');
   const [choosing, setChoosing] = useState(false);
-  const { signIn, pending: signingIn } = useSignInWithUsernamePassword(api.auth);
+  const signIn = useMutation(api.auth.signIn);
   const local = useMode().kind === 'local';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  // Set once the password is right on an account with two-step verification.
+  const [challenge, setChallenge] = useState<string | null>(null);
   const creating = mode === 'up';
-  const busy = signingUp || signingIn;
+  const busy = signingUp;
+
+  if (challenge) {
+    return (
+      <CodeSheet
+        challenge={challenge}
+        onSignedIn={onClose}
+        onRestart={(text) => {
+          setChallenge(null);
+          setPassword('');
+          setError(text);
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+
   async function submit() {
     if (busy || !email || !password) return;
     setError('');
@@ -84,9 +101,13 @@ export function AuthSheet({ mode, onClose }: { mode: 'up' | 'in'; onClose: () =>
       const result =
         mode === 'up'
           ? await signUp({ email: address, password, fullName, province })
-          : await signIn({ username: address, password });
+          : await signIn({ email: address, password });
       if (result.status === 'error') return setError(message(result.userError));
-      if (mode === 'up') await setSession(result.tokens);
+      if (result.status === 'needsCode') {
+        setChallenge(result.challenge);
+        return;
+      }
+      await setSession(result.tokens);
       onClose();
     } catch {
       setError('Couldn’t complete sign-in. Check your connection and try again.');
@@ -171,6 +192,10 @@ export function AuthSheet({ mode, onClose }: { mode: 'up' | 'in'; onClose: () =>
               Used for your tax estimate.
             </Copy>
           </View>
+          <Copy kind="note" tone={c.slate}>
+            For extra security, turn on two-step verification on the Timework website after you sign
+            up. Signing in will then also ask for a code from an authenticator app.
+          </Copy>
         </>
       )}
       {!!error && <Copy tone={c.danger}>{error}</Copy>}
@@ -180,6 +205,93 @@ export function AuthSheet({ mode, onClose }: { mode: 'up' | 'in'; onClose: () =>
         disabled={!email.trim() || !password}
         onPress={submit}
       />
+    </Sheet>
+  );
+}
+
+/**
+ * The second sign-in step: a code from the authenticator app, or a recovery
+ * code. Two-step verification is set up on the Timework website.
+ */
+function CodeSheet({
+  challenge,
+  onSignedIn,
+  onRestart,
+  onClose,
+}: {
+  challenge: string;
+  onSignedIn: () => void;
+  onRestart: (message: string) => void;
+  onClose: () => void;
+}) {
+  const signInWithCode = useMutation(api.auth.signInWithCode);
+  const { setSession } = useAuthActions();
+  const [recovery, setRecovery] = useState(false);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    if (busy || !code.trim()) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await signInWithCode({ challenge, code });
+      if (result.status === 'complete') {
+        await setSession(result.tokens);
+        onSignedIn();
+        return;
+      }
+      if (result.userError.error === 'EXPIRED') {
+        onRestart(message(result.userError));
+        return;
+      }
+      setCode('');
+      setError(message(result.userError));
+    } catch {
+      setError('Couldn’t complete sign-in. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleRecovery() {
+    setRecovery(!recovery);
+    setCode('');
+    setError('');
+  }
+
+  return (
+    <Sheet title="Two-step verification" onClose={onClose}>
+      <Copy tone={c.slate}>
+        {recovery
+          ? 'Enter one of the recovery codes you saved when you turned on two-step verification. Each code works once.'
+          : 'Enter the 6-digit code from your authenticator app.'}
+      </Copy>
+      <Field
+        key={recovery ? 'recovery' : 'app'}
+        label={recovery ? 'Recovery code' : 'Code'}
+        value={code}
+        onChangeText={setCode}
+        keyboardType={recovery ? 'default' : 'number-pad'}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="one-time-code"
+        textContentType="oneTimeCode"
+        maxLength={recovery ? 16 : 9}
+        autoFocus
+        onSubmitEditing={submit}
+      />
+      {!!error && <Copy tone={c.danger}>{error}</Copy>}
+      <Button label="Verify" busy={busy} disabled={!code.trim()} onPress={submit} />
+      <Button
+        label={recovery ? 'Use a code from the app' : 'Use a recovery code instead'}
+        variant="quiet"
+        onPress={toggleRecovery}
+      />
+      <Button label="Back to sign in" variant="quiet" onPress={() => onRestart('')} />
     </Sheet>
   );
 }
@@ -255,7 +367,7 @@ function SignedIn() {
       </View>
       <Copy kind="note" tone={c.slate}>
         Sign in on the Timework website with the same email for deeper analysis, taxes, household
-        totals and budgets. You can also delete your account there.
+        totals and budgets. You can also turn on two-step verification or delete your account there.
       </Copy>
       {me && <Button label="Tax residence" variant="secondary" onPress={() => setEditing(true)} />}
       {me && editing && (

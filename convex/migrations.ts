@@ -1,9 +1,10 @@
 import { Migrations } from '@convex-dev/migrations';
 import { v } from 'convex/values';
 import { components } from './_generated/api';
-import { internalMutation } from './_generated/server';
+import { env, internalMutation } from './_generated/server';
 import type { DataModel } from './_generated/dataModel';
 import { profileProblem } from '../packages/core/src/profile';
+import { encryptSecret, isEncryptedSecret } from '../packages/core/src/two-factor';
 
 const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -63,5 +64,14 @@ export const officePay = migrations.define({
         updatedAt: ctx.db.vars.commitTs,
       });
     }
+  },
+});
+
+// Encrypts authenticator keys stored before TWO_FACTOR_KEY existed.
+export const encryptTwoFactorSecrets = migrations.define({
+  table: 'twoFactor',
+  migrateOne: async (_ctx, row) => {
+    if (isEncryptedSecret(row.secret)) return;
+    return { secret: await encryptSecret(row.secret, env.TWO_FACTOR_KEY, row.userId) };
   },
 });

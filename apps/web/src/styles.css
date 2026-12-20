@@ -168,6 +168,36 @@ p {
   color: var(--mist);
   font-weight: 600;
 }
+.rail-signout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--mist);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.rail-signout:hover {
+  background: rgba(224, 218, 255, 0.08);
+}
+.rail-signout:focus-visible {
+  outline: 2px solid var(--sun);
+  outline-offset: 2px;
+}
+.rail-signout:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.rail-signout svg {
+  flex: none;
+}
 
 .main {
   min-width: 0;
@@ -188,7 +218,7 @@ p {
     grid-template-columns: 1fr;
   }
   .rail {
-    position: static;
+    position: relative;
     height: auto;
     padding: 16px 16px 10px;
     gap: 12px;
@@ -204,7 +234,17 @@ p {
     padding: 8px 12px;
   }
   .rail-foot {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    padding: 0;
+  }
+  .rail-foot > span {
     display: none;
+  }
+  .rail-signout {
+    margin: 0;
+    padding: 8px 12px;
   }
   .main {
     padding-top: 24px;

@@ -11,6 +11,16 @@ export const createUser = internalMutation({
   handler: async (ctx) => ctx.db.insert('users', { fullName: 'Member', province: 'AB' }),
 });
 
+// Required by the sign-in method in auth.ts, which only signs in existing
+// accounts. Accounts are created by auth:signUp.
+export const refuseSignUp = internalMutation({
+  args: { method: v.object({ name: v.literal('passwordAndCode'), profile: v.object({}) }) },
+  returns: v.id('users'),
+  handler: async () => {
+    throw new Error('Sign-in with a code cannot create accounts.');
+  },
+});
+
 export const me = query({
   args: {},
   returns: v.union(

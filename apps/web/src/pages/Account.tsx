@@ -11,6 +11,7 @@ import { forgetFeeds, usePersonData } from '../data';
 import { Dialog, useSave } from '../dialogs';
 import { diffChanges } from '../records';
 import { Icon, PageHead } from '../ui';
+import { TwoFactorPanel } from '../two-factor';
 import { useViewer } from '../viewer';
 
 export function Account({
@@ -169,6 +170,7 @@ function SignedInAccount() {
           </button>
         </div>
       </section>
+      <TwoFactorPanel />
       <DataPanel />
       <form className="panel" onSubmit={submit} style={{ borderColor: '#e9c3cc' }}>
         <h2>Delete account</h2>
