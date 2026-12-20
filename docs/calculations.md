@@ -176,8 +176,24 @@ the yearly totals match Analysis in the app.
 - **Budget income from logged work** averages gross pay over the last three
   full months. Tax is estimated on twelve times that average, then divided by
   twelve. Manually entered budgets keep their saved gross and tax amounts.
+- **Household splits** divide each shared cost between members: evenly, in
+  proportion to each member's monthly take-home pay (from their own budget),
+  or by custom whole percents. Parts are rounded to the cent so they add up to
+  the cost exactly. If nobody has a part (no take-home yet, or a custom split
+  naming only people who left), the cost is shared evenly.
+- **A personal budget in a household** subtracts the person's household share
+  (their part of every shared cost) from take-home pay before their own
+  spending and savings. Their own categories are only for costs outside the
+  household: one with the same name as a household cost (ignoring case and
+  spacing) can't be saved, since it would count that money twice. The
+  `removeSharedDuplicates` migration cleans up budgets made before this rule.
+- **Settle up** compares what each member paid for shared spending in a month
+  with their part of it under each item's split. Spending on a removed item
+  is shared evenly. The suggested payments are the fewest that even things out.
+  Logic in [budget.ts](../packages/core/src/budget.ts).
 - **Money flow** draws the budget: gross pay, then taxes and take-home pay,
-  then each category and whatever isn't planned yet. Percentages are shares of
+  then each category and whatever isn't planned yet. A personal flow shows the
+  household share as one stream. The household flow combines members' pay. Percentages are shares of
   gross pay. If the plan spends more than take-home pay, the flow is scaled to
   fit and a warning shows the difference.
 

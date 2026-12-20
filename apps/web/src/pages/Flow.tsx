@@ -12,13 +12,19 @@ export function Flow() {
   const scope = household ? chosen : 'me';
   const state = useBudget(scope);
   const k = span === 'year' ? 12 : 1;
-  const categories = state.budget?.categories ?? [];
+  // A personal flow shows its part of shared costs as one stream.
+  const share = scope === 'me' ? (state.household?.myShare ?? 0) : 0;
+  const categories = [
+    ...(share > 0 ? [{ name: 'Household share', amount: share, kind: 'spending' as const }] : []),
+    ...(state.budget?.categories ?? []),
+  ];
   const owner = scope === 'household' && household ? household.name : 'My';
   return (
     <div className="page">
       <PageHead title="Money flow">
         How gross pay splits into taxes and take-home pay, and where take-home pay goes in your
         budget. Each amount shows its share of gross pay.
+        {household && ' The household flow combines everyone’s pay and shows the shared costs.'}
       </PageHead>
       <div className="filters">
         <BudgetScopeTabs scope={scope} onChange={setScope} />
@@ -47,11 +53,12 @@ export function Flow() {
         </Empty>
       ) : (
         <MoneyFlow
-          title={`${owner === 'My' ? 'My' : owner} ${span === 'year' ? 'yearly' : 'monthly'} money flow`}
+          title={`${owner} ${span === 'year' ? 'yearly' : 'monthly'} money flow`}
           flow={{
             gross: state.gross * k,
             taxes: state.taxes * k,
             categories: categories.map((c) => ({ ...c, amount: c.amount * k })),
+            leftLabel: scope === 'household' ? 'Left for personal budgets' : undefined,
           }}
         />
       )}

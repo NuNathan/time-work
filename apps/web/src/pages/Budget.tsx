@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery } from 'convex/react';
+import type { Id } from '@backend/_generated/dataModel';
+import { balances, settleUp, type Split } from '@timework/core/budget';
 import { reason } from '../records';
 import { Plan, type Draft } from './Plan';
 import { api } from '@backend/_generated/api';
-import { useBudget, type BudgetScope, type Category } from '../budget-data';
+import { useBudget, type BudgetScope, type BudgetState, type Category } from '../budget-data';
 import { dayLabel, dayOf, money, monthLong, monthOf, parseMoney, shiftMonth } from '../format';
 import { Empty, Icon, PageHead, Tabs } from '../ui';
 import { useViewer } from '../viewer';
@@ -24,7 +26,7 @@ export function BudgetScopeTabs({
       onChange={onChange}
       options={[
         { value: 'me', label: 'My budget' },
-        { value: 'household', label: `${household.name} budget` },
+        { value: 'household', label: `${household.name} shared costs` },
       ]}
     />
   );
@@ -41,6 +43,7 @@ export function Budget() {
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
   const draft = drafts[owner];
   const categories = state.budget?.categories ?? [];
+  const sharedItems = scope === 'me' ? (state.household?.items ?? []) : [];
 
   return (
     <div className="page budget-page">
@@ -56,7 +59,7 @@ export function Budget() {
           Spending log
         </button>
         {scope === 'household' && (
-          <span className="muted small">Everyone in this household can edit the budget.</span>
+          <span className="muted small">Everyone in this household can edit shared costs.</span>
         )}
       </div>
       {state.loading ? (
@@ -70,22 +73,27 @@ export function Budget() {
               state={state}
               draft={draft}
               onChange={(value) => setDrafts((current) => ({ ...current, [owner]: value }))}
+              openHousehold={() => setScope('household')}
             />
           </div>
           {log &&
-            (categories.length ? (
+            (categories.length || sharedItems.length ? (
               <>
                 {draft && (
                   <p className="note-box">
                     The log uses your saved plan. Your edits are still in Monthly plan.
                   </p>
                 )}
-                <Spending key={owner} scope={scope} categories={categories} />
+                <Spending key={owner} scope={scope} categories={categories} state={state} />
               </>
             ) : (
-              <Empty title="Save a category first">
+              <Empty
+                title={scope === 'household' ? 'Add a shared cost first' : 'Save a category first'}
+              >
                 <p className="muted">
-                  Add categories to your monthly plan to start recording spending.
+                  {scope === 'household'
+                    ? 'Add shared costs to the monthly plan to start recording what the household spends.'
+                    : 'Add categories to your monthly plan to start recording spending.'}
                 </p>
                 <button className="button" onClick={() => setLog(false)}>
                   Go to monthly plan
@@ -98,28 +106,70 @@ export function Budget() {
   );
 }
 
-function Spending({ scope, categories }: { scope: BudgetScope; categories: Category[] }) {
-  const { now, people } = useViewer();
+const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+function Spending({
+  scope,
+  categories,
+  state,
+}: {
+  scope: BudgetScope;
+  categories: Category[];
+  state: BudgetState;
+}) {
+  const { now, people, me } = useViewer();
   const [month, setMonth] = useState(() => monthOf(new Date(now)));
+  const isHousehold = scope === 'household';
+  const shared = state.household;
   const expenses = useQuery(api.budgets.expenses, { scope, month });
+  // A personal log also shows this person's part of what the household spent.
+  const sharedExpenses = useQuery(
+    api.budgets.expenses,
+    !isHousehold && shared ? { scope: 'household', month } : 'skip',
+  );
   const add = useMutation(api.budgets.addExpense);
   const remove = useMutation(api.budgets.removeExpense);
   const today = dayOf(new Date(now));
   const [day, setDay] = useState(today);
   const [selected, setCategoryId] = useState('');
-  const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0].id;
+  const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0]?.id;
+  const [payer, setPayer] = useState<string>(me.id);
+  const paidBy = people.find((p) => p.userId === payer)?.userId ?? me.id;
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const value = parseMoney(amount);
   const names = new Map(categories.map((c) => [c.id, c.name]));
-  const who = new Map(people.map((p) => [p.userId as string, p.name]));
+  const who = new Map(people.map((p) => [p.userId as string, p.isMe ? 'you' : firstName(p.name)]));
   const spent = new Map<string, number>();
   for (const e of expenses ?? [])
     spent.set(e.categoryId, (spent.get(e.categoryId) ?? 0) + e.amount);
   const total = [...spent.values()].reduce((a, b) => a + b, 0);
   const plannedTotal = categories.reduce((a, c) => a + c.amount, 0);
+
+  // Each member's part of shared spending, following each item's split.
+  const members = shared?.members ?? [];
+  const ids = members.map((m) => m.person.userId as string);
+  const incomes = Object.fromEntries(members.map((m) => [m.person.userId, m.net]));
+  const splits = new Map<string, Split | undefined>(
+    (shared?.items ?? []).map((i) => [i.id, i.split]),
+  );
+  const owedBalances = (list: typeof expenses) =>
+    balances(
+      (list ?? []).map((e) => ({ categoryId: e.categoryId, amount: e.amount, paidBy: e.paidBy })),
+      splits,
+      ids,
+      incomes,
+    );
+  const householdBalances = isHousehold && shared ? owedBalances(expenses) : [];
+  const myHouseholdSpent =
+    !isHousehold && shared
+      ? (owedBalances(sharedExpenses).find((b) => b.userId === me.id)?.owed ?? 0)
+      : 0;
+  const showShare = !isHousehold && !!shared && shared.myShare + myHouseholdSpent > 0;
+  const planned = plannedTotal + (showShare ? shared!.myShare : 0);
+  const spentAll = total + (showShare ? myHouseholdSpent : 0);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -133,6 +183,7 @@ function Spending({ scope, categories }: { scope: BudgetScope; categories: Categ
         categoryId,
         amount: value,
         note: note.trim() || undefined,
+        ...(isHousehold ? { paidBy: paidBy as Id<'users'> } : {}),
       });
       setAmount('');
       setNote('');
@@ -145,153 +196,288 @@ function Spending({ scope, categories }: { scope: BudgetScope; categories: Categ
   }
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>Spending in {monthLong(month)}</h2>
-        <div className="row">
-          <button
-            className="icon-button"
-            aria-label="Previous month"
-            onClick={() => setMonth(shiftMonth(month, -1))}
-          >
-            <Icon name="left" />
-          </button>
-          <button
-            className="icon-button"
-            aria-label="Next month"
-            disabled={month >= monthOf(new Date(now))}
-            onClick={() => setMonth(shiftMonth(month, 1))}
-          >
-            <Icon name="right" />
-          </button>
+    <>
+      <section className="panel">
+        <div className="panel-head">
+          <h2>
+            {isHousehold ? 'Shared spending' : 'Spending'} in {monthLong(month)}
+          </h2>
+          <div className="row">
+            <button
+              className="icon-button"
+              aria-label="Previous month"
+              onClick={() => setMonth(shiftMonth(month, -1))}
+            >
+              <Icon name="left" />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Next month"
+              disabled={month >= monthOf(new Date(now))}
+              onClick={() => setMonth(shiftMonth(month, 1))}
+            >
+              <Icon name="right" />
+            </button>
+          </div>
         </div>
-      </div>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Category</th>
-              <th className="r">Planned</th>
-              <th className="r">Spent</th>
-              <th className="r">Left</th>
-              <th className="bar-cell">
-                <span className="sr-only">Progress</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {categories.map((c) => {
-              const s = spent.get(c.id) ?? 0;
-              const over = s > c.amount;
-              return (
-                <tr key={c.id}>
-                  <td>
-                    {c.name}
-                    {c.kind === 'saving' && <span className="muted small"> (saving)</span>}
-                  </td>
-                  <td className="r">{money(c.amount)}</td>
-                  <td className="r">{money(s)}</td>
-                  <td className={'r' + (over ? ' error' : '')}>
-                    {over ? '−' + money(s - c.amount) : money(c.amount - s)}
-                  </td>
-                  <td className="bar-cell">
-                    <div className={'meter' + (over ? ' over' : '')} aria-hidden="true">
-                      <span
-                        style={{
-                          width: `${Math.min(100, c.amount ? (s / c.amount) * 100 : s ? 100 : 0)}%`,
-                        }}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td>Total</td>
-              <td className="r">{money(plannedTotal)}</td>
-              <td className="r">{money(total)}</td>
-              <td className={'r' + (total > plannedTotal ? ' error' : '')}>
-                {total > plannedTotal
-                  ? '−' + money(total - plannedTotal)
-                  : money(plannedTotal - total)}
-              </td>
-              <td />
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th className="r">Planned</th>
+                <th className="r">Spent</th>
+                <th className="r">Left</th>
+                <th className="bar-cell">
+                  <span className="sr-only">Progress</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {showShare && (
+                <SpendRow
+                  name={
+                    <>
+                      Household share{' '}
+                      <span className="muted small">(your part of shared spending)</span>
+                    </>
+                  }
+                  planned={shared!.myShare}
+                  spent={myHouseholdSpent}
+                  className="household-row"
+                />
+              )}
+              {categories.map((c) => (
+                <SpendRow
+                  key={c.id}
+                  name={
+                    <>
+                      {c.name}
+                      {c.kind === 'saving' && <span className="muted small"> (saving)</span>}
+                    </>
+                  }
+                  planned={c.amount}
+                  spent={spent.get(c.id) ?? 0}
+                />
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td className="r">{money(planned)}</td>
+                <td className="r">{money(spentAll)}</td>
+                <td className={'r' + (spentAll > planned ? ' error' : '')}>
+                  {spentAll > planned ? '−' + money(spentAll - planned) : money(planned - spentAll)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {showShare && (
+          <p className="muted small">
+            Record shared spending in the household’s spending log. Your part follows each item’s
+            split.
+          </p>
+        )}
 
-      <form onSubmit={submit} className="row" style={{ alignItems: 'end' }}>
-        <label className="field">
-          Date
-          <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} />
-        </label>
-        <label className="field">
-          Category
-          <select
-            aria-label="Category"
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-          >
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field" style={{ width: 120 }}>
-          Amount
-          <input
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="$0.00"
-          />
-        </label>
-        <label className="field grow" style={{ minWidth: 160 }}>
-          Note (optional)
-          <input value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
-        </label>
-        <button className="button" disabled={busy || !value}>
-          Add spending
-        </button>
-      </form>
-      {error && <p className="error small">{error}</p>}
-
-      {expenses && expenses.length > 0 && (
-        <div className="list">
-          {expenses.map((e) => (
-            <div key={e.id}>
-              <span className="muted small num" style={{ width: 56 }}>
-                {dayLabel(e.day)}
-              </span>
-              <span className="grow">
-                <b>{names.get(e.categoryId) ?? 'Removed category'}</b>
-                {e.note && <span className="muted"> {e.note}</span>}
-                {scope === 'household' && (
-                  <span className="muted small">
-                    {' '}
-                    added by {who.get(e.addedBy) ?? 'a former member'}
-                  </span>
-                )}
-              </span>
-              <span className="num">{money(e.amount)}</span>
-              <button
-                className="icon-button"
-                aria-label={`Delete ${money(e.amount)} ${names.get(e.categoryId) ?? ''} spending`}
-                onClick={() => void remove({ scope, id: e.id })}
+        {categories.length > 0 ? (
+          <form onSubmit={submit} className="row" style={{ alignItems: 'end' }}>
+            <label className="field">
+              Date
+              <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} />
+            </label>
+            <label className="field">
+              Category
+              <select
+                aria-label="Category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
               >
-                <Icon name="x" />
-              </button>
-            </div>
-          ))}
-        </div>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {isHousehold && people.length > 1 && (
+              <label className="field">
+                Paid by
+                <select
+                  aria-label="Paid by"
+                  value={paidBy}
+                  onChange={(e) => setPayer(e.target.value)}
+                >
+                  {people.map((p) => (
+                    <option key={p.userId} value={p.userId}>
+                      {p.isMe ? 'Me' : p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="field" style={{ width: 120 }}>
+              Amount
+              <input
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="$0.00"
+              />
+            </label>
+            <label className="field grow" style={{ minWidth: 160 }}>
+              Note (optional)
+              <input value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
+            </label>
+            <button className="button" disabled={busy || !value}>
+              Add spending
+            </button>
+          </form>
+        ) : (
+          <p className="muted small">
+            Add your own categories to the monthly plan to record personal spending.
+          </p>
+        )}
+        {error && <p className="error small">{error}</p>}
+
+        {expenses && expenses.length > 0 && (
+          <div className="list">
+            {expenses.map((e) => (
+              <div key={e.id}>
+                <span className="muted small num" style={{ width: 56 }}>
+                  {dayLabel(e.day)}
+                </span>
+                <span className="grow">
+                  <b>{names.get(e.categoryId) ?? 'Removed category'}</b>
+                  {e.note && <span className="muted"> {e.note}</span>}
+                  {isHousehold && (
+                    <span className="muted small">
+                      {' '}
+                      paid by {who.get(e.paidBy) ?? 'a former member'}
+                      {e.addedBy !== e.paidBy &&
+                        `, added by ${who.get(e.addedBy) ?? 'a former member'}`}
+                    </span>
+                  )}
+                </span>
+                <span className="num">{money(e.amount)}</span>
+                <button
+                  className="icon-button"
+                  aria-label={`Delete ${money(e.amount)} ${names.get(e.categoryId) ?? ''} spending`}
+                  onClick={() => void remove({ scope, id: e.id })}
+                >
+                  <Icon name="x" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {expenses && expenses.length === 0 && categories.length > 0 && (
+          <p className="muted small">No spending recorded in {monthLong(month)}.</p>
+        )}
+      </section>
+      {isHousehold && members.length > 1 && expenses && (
+        <SettleUp month={month} list={householdBalances} who={who} />
       )}
-      {expenses && expenses.length === 0 && (
-        <p className="muted small">No spending recorded in {monthLong(month)}.</p>
+    </>
+  );
+}
+
+function SpendRow({
+  name,
+  planned,
+  spent,
+  className,
+}: {
+  name: ReactNode;
+  planned: number;
+  spent: number;
+  className?: string;
+}) {
+  const over = spent > planned;
+  return (
+    <tr className={className}>
+      <td>{name}</td>
+      <td className="r">{money(planned)}</td>
+      <td className="r">{money(spent)}</td>
+      <td className={'r' + (over ? ' error' : '')}>
+        {over ? '−' + money(spent - planned) : money(planned - spent)}
+      </td>
+      <td className="bar-cell">
+        <div className={'meter' + (over ? ' over' : '')} aria-hidden="true">
+          <span
+            style={{
+              width: `${Math.min(100, planned ? (spent / planned) * 100 : spent ? 100 : 0)}%`,
+            }}
+          />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** Who paid for shared spending, each person's part of it, and who owes whom. */
+function SettleUp({
+  month,
+  list,
+  who,
+}: {
+  month: string;
+  list: ReturnType<typeof balances>;
+  who: Map<string, string>;
+}) {
+  const payments = settleUp(list);
+  const name = (id: string) => who.get(id) ?? 'a former member';
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const paid = list.reduce((a, b) => a + b.paid, 0);
+  return (
+    <section className="panel settle">
+      <div className="panel-head">
+        <h2>Settle up for {monthLong(month)}</h2>
+      </div>
+      {paid === 0 ? (
+        <p className="muted small">Nothing shared has been recorded this month.</p>
+      ) : (
+        <>
+          <div className="settle-result" role="status">
+            {payments.length === 0
+              ? 'Everyone has paid their part.'
+              : payments.map((p) => (
+                  <div key={p.from + p.to}>
+                    <b>{cap(name(p.from))}</b> {name(p.from) === 'you' ? 'owe' : 'owes'}{' '}
+                    <b>{name(p.to)}</b> <strong className="num">{money(p.amount)}</strong>
+                  </div>
+                ))}
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th className="r">Paid</th>
+                  <th className="r">Their part</th>
+                  <th className="r">Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((b) => (
+                  <tr key={b.userId}>
+                    <td>{cap(name(b.userId))}</td>
+                    <td className="r">{money(b.paid)}</td>
+                    <td className="r">{money(b.owed)}</td>
+                    <td className={'r' + (b.balance < 0 ? ' error' : '')}>
+                      {b.balance < 0 ? '−' + money(-b.balance) : money(b.balance)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">
+            Each part follows the item’s split in the monthly plan. Spending on removed items is
+            shared evenly.
+          </p>
+        </>
       )}
     </section>
   );

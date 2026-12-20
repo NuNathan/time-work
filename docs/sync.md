@@ -110,9 +110,13 @@ people. Whoever created it can rename it, replace the code and remove members.
 When they leave, the longest-standing member takes over. The last person to
 leave deletes it and its budget.
 
-Each person and each household can have one budget: an income basis (from
-logged work, or entered amounts) and up to 40 monthly categories, plus
-spending entries by month.
+Each person and each household can have one budget of up to 40 monthly
+categories, plus spending entries by month. A personal budget also has an
+income basis (from logged work, or entered amounts). A household budget lists
+shared costs, each with a split (even, by income, or custom percents); its
+income is the sum of its members' own take-home pay, and each member's part
+of the shared costs appears in their personal budget. Household spending
+entries record who paid, for settling up.
 
 ## How it works
 

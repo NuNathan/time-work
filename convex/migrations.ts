@@ -5,6 +5,7 @@ import { env, internalMutation } from './_generated/server';
 import type { DataModel } from './_generated/dataModel';
 import { profileProblem } from '../packages/core/src/profile';
 import { encryptSecret, isEncryptedSecret } from '../packages/core/src/two-factor';
+import { sharedDuplicates } from '../packages/core/src/budget';
 
 const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -73,5 +74,46 @@ export const encryptTwoFactorSecrets = migrations.define({
   migrateOne: async (_ctx, row) => {
     if (isEncryptedSecret(row.secret)) return;
     return { secret: await encryptSecret(row.secret, env.TWO_FACTOR_KEY, row.userId) };
+  },
+});
+
+// A personal budget is for costs outside the household. Budgets made before
+// shared costs had splits often list the same items in both, which counts
+// them twice. This removes each member's personal categories that repeat a
+// household cost by name, with the personal spending recorded against them:
+// that spending repeats the household's, and the member's part of it now shows
+// as their household share.
+export const removeSharedDuplicates = migrations.define({
+  table: 'households',
+  migrateOne: async (ctx, household) => {
+    const shared = await ctx.db
+      .query('budgets')
+      .withIndex('by_owner', (q) => q.eq('owner', household._id))
+      .unique();
+    if (!shared) return;
+    const members = await ctx.db
+      .query('members')
+      .withIndex('by_household', (q) => q.eq('householdId', household._id))
+      .take(12);
+    for (const { userId } of members) {
+      const budget = await ctx.db
+        .query('budgets')
+        .withIndex('by_owner', (q) => q.eq('owner', userId))
+        .unique();
+      if (!budget) continue;
+      const repeats = new Set(
+        sharedDuplicates(budget.categories, shared.categories).map((c) => c.id),
+      );
+      if (!repeats.size) continue;
+      await ctx.db.patch('budgets', budget._id, {
+        categories: budget.categories.filter((c) => !repeats.has(c.id)),
+      });
+      const expenses = await ctx.db
+        .query('expenses')
+        .withIndex('by_owner_month', (q) => q.eq('owner', userId))
+        .take(4000);
+      for (const e of expenses)
+        if (repeats.has(e.categoryId)) await ctx.db.delete('expenses', e._id);
+    }
   },
 });

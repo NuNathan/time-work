@@ -251,3 +251,11 @@ adds household and budget views. It shares the phone app's palette and Manrope, 
   Moving or removing a category is in the row's **⋯** menu. Edits stay in a
   draft per budget until **Save budget**, so switching tabs or budgets
   doesn't lose them. Save only appears once something has changed.
+- In a household, the tabs are **My budget** and **‹Household› shared
+  costs**. Each shared cost has a split pill (Even, By income, or percents
+  like 60 / 40) that opens the split editor, and a line under it with each
+  person's part. The household summary shows combined take-home and, for each
+  person, what they pay toward shared costs and what's left for their own
+  budget. A personal budget starts with a read-only **Household share** group
+  (amber) listing their part of each shared cost. The household spending log
+  asks who paid and ends with **Settle up**: who owes whom this month.

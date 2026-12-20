@@ -20,6 +20,8 @@ export type FlowInput = {
   gross: number;
   taxes: number;
   categories: { name: string; amount: number; kind: 'spending' | 'saving' }[];
+  /** What take-home left after the categories is called. */
+  leftLabel?: string;
 };
 
 type N = { name: string; income: boolean };
@@ -56,7 +58,7 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
       });
     }
     if (left > 0.005) {
-      nodes.push({ name: 'Not yet planned', income: true });
+      nodes.push({ name: flow.leftLabel ?? 'Not yet planned', income: true });
       links.push({ source: 1, target: nodes.length - 1, value: left });
     }
     const layout = sankey<N, L>()

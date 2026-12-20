@@ -82,16 +82,30 @@ function synced<T extends SyncTable>(table: T) {
     .index('by_user_updated', ['userId', 'updatedAt']);
 }
 
-// Budgets belong to a person or to a household. Amounts are per month.
+// Budgets belong to a person or to a household. Amounts are per month. A
+// household budget lists shared costs; its income is each member's own
+// take-home, so its saved income is unused.
 export const budgetIncome = v.union(
   v.object({ source: v.literal('tracked') }), // Estimated from logged work
   v.object({ source: v.literal('manual'), gross: v.number(), taxes: v.number() }),
+);
+// How a household item is shared between members (see packages/core/src/budget.ts).
+// Personal budget items have no split. Custom percents are whole numbers that
+// add up to 100.
+export const budgetSplit = v.union(
+  v.object({ mode: v.literal('equal') }),
+  v.object({ mode: v.literal('income') }),
+  v.object({
+    mode: v.literal('custom'),
+    shares: v.array(v.object({ userId: v.id('users'), percent: v.number() })),
+  }),
 );
 export const budgetCategory = v.object({
   id: v.string(),
   name: v.string(),
   amount: v.number(),
   kind: v.union(v.literal('spending'), v.literal('saving')),
+  split: v.optional(budgetSplit),
 });
 const budgetOwner = v.union(v.id('users'), v.id('households'));
 
@@ -144,6 +158,8 @@ export default defineSchema({
     amount: v.number(),
     note: v.optional(v.string()),
     addedBy: v.id('users'),
+    // Who paid a household expense, for settling up. Defaults to addedBy.
+    paidBy: v.optional(v.id('users')),
   }).index('by_owner_month', ['owner', 'month']),
   workplaces: synced('workplaces'),
   tasks: synced('tasks'),

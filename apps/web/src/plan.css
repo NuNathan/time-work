@@ -446,3 +446,166 @@
     margin-right: 0;
   }
 }
+
+/* Households: shared costs with a split, and each person's part of them. */
+.plan .household {
+  --allocation: #b8730a;
+  --wash: #fbefd9;
+}
+.split-button {
+  justify-self: end;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--violet-deep);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.split-button:hover:not(:disabled) {
+  border-color: var(--violet);
+  background: var(--soft);
+}
+.split-button:disabled {
+  color: var(--slate);
+  cursor: default;
+}
+.split-parts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: -4px;
+  font-size: 12.5px;
+  color: var(--slate);
+}
+.split-parts b {
+  color: var(--ink);
+  font-weight: 700;
+}
+.split-parts .me b {
+  color: var(--violet-deep);
+}
+.plan-shared {
+  min-height: 46px;
+}
+.plan-shared .plan-name {
+  font-weight: 650;
+  margin-left: 0;
+  padding: 0;
+}
+.plan-shared .plan-share {
+  display: block;
+}
+.plan-fixed {
+  grid-column: span 2;
+  padding-right: 45px;
+  text-align: right;
+  font-weight: 700;
+}
+.plan-note {
+  margin: 12px 0 4px;
+}
+.split-editor .tabs {
+  justify-self: start;
+}
+.split-slider input {
+  width: 100%;
+  accent-color: var(--violet);
+}
+.split-members {
+  display: grid;
+  border-top: 1px solid var(--edge);
+}
+.split-member {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--grid);
+}
+.split-percent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--slate);
+}
+.split-percent input {
+  width: 58px;
+  height: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.split-dollars {
+  min-width: 92px;
+  text-align: right;
+}
+.split-people {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--edge);
+}
+.split-people h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--slate);
+}
+.split-person {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.split-person .plan-lines div.error dd,
+.split-person .plan-lines div.error dt {
+  color: var(--danger);
+}
+.household-row td:first-child {
+  font-weight: 650;
+}
+.settle-result {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--night);
+}
+.settle-result strong {
+  margin-left: 4px;
+  font-size: 18px;
+}
+@media (max-width: 600px) {
+  .split-button {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .plan-fixed {
+    padding-right: 0;
+  }
+}
+@media (max-width: 379px) {
+  .plan-row .split-button {
+    display: none;
+  }
+  .plan-shared .plan-share {
+    display: none;
+  }
+}
+.plan-repeats {
+  display: grid;
+  gap: 10px;
+}
+.plan-row-error {
+  grid-column: 1 / -1;
+  margin-top: -4px;
+}
