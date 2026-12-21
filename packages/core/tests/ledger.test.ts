@@ -129,3 +129,22 @@ test('salary, hourly pay and freelance work stay distinct from employee tips', (
   assert.equal(app.totalExtra, t.tips + t.bonus);
   assert.deepEqual(annual(lines).self, app.self);
 });
+
+test('a workplace paid from bank deposits counts only deposits as pay', () => {
+  const now = at('2026-02-01', '12:00');
+  const place: Workplace = {
+    ...workplaces[0],
+    payFrom: 'bank',
+    extraPay: [
+      ...workplaces[0].extraPay!,
+      { id: 'bank-abc123', kind: 'salary', day: '2025-07-15', amount: 900, direct: false },
+    ],
+  };
+  const lines = ledger({ workplaces: [place], tasks }, now);
+  const sum = total(lines);
+  // Hours are still kept; only the deposit is pay.
+  assert.equal(sum.hours, 6 + 30 + 4);
+  assert.equal(sum.earnings, 900);
+  const expected = calcEarnings(tasks, [place], false, now);
+  assert.equal(expected.totalEarnings, 900);
+});

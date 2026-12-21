@@ -92,3 +92,19 @@ test('declared Quebec tips respect non-insurable employment', () => {
   near(ab.ei, 20000 * 0.0163);
   near(ab.cpp, 16500 * 0.0595);
 });
+
+test('take-home pay counts as income but is not taxed again', () => {
+  const taxed = estimateTaxes(pay(40000), {}, 'ON')!;
+  const { add, income, split } = annualIncome();
+  add(2026, 40000);
+  add(2026, 20000, 'employee', false, true);
+  const mixed = estimateTaxes(income, split, 'ON')!;
+  near(mixed.totalTax, taxed.totalTax);
+  near(mixed.netIncome, taxed.netIncome + 20000);
+  // Only take-home pay: no tax at all.
+  const only = annualIncome();
+  only.add(2026, 30000, 'self', false, true);
+  const none = estimateTaxes(only.income, only.split, 'ON')!;
+  assert.equal(none.totalTax, 0);
+  assert.equal(none.netIncome, 30000);
+});

@@ -9,6 +9,7 @@ import { ClockInDialog, ExtraDialog, HoursDialog, WorkplaceDialog } from '../dia
 import { dayLabel, hours, money, moneyExact } from '../format';
 import { TimerList } from '../timers';
 import { Empty, Icon, PageHead } from '../ui';
+import { countsAsPay } from '@timework/core/pay-source';
 import { useViewer } from '../viewer';
 
 // My work: the phone app's home screen. Clock in and out, log hours and tips,
@@ -96,6 +97,7 @@ export function Work() {
                   when: e.period === 'week' ? dateLabel(e) : dayLabel(e.day),
                   what: hours(e.hours),
                   amount: e.hours * (e.hourlyRate ?? 0),
+                  counted: countsAsPay(w),
                   edit: () => setDialog({ kind: 'hours', workplace: w, entry: e }),
                 }))}
             />
@@ -111,6 +113,7 @@ export function Work() {
                   when: dayLabel(e.day),
                   what: extraLabel(e),
                   amount: e.amount,
+                  counted: countsAsPay(w, e),
                   edit: () => setDialog({ kind: 'extra', workplace: w, entry: e }),
                 }))}
             />
@@ -166,6 +169,8 @@ function Recent({
     when: string;
     what: string;
     amount: number;
+    /** False at a workplace paid from bank deposits: a record, not income. */
+    counted: boolean;
     edit: () => void;
   }[];
 }) {
@@ -188,7 +193,13 @@ function Recent({
                   {r.when} · {r.what}
                 </span>
               </span>
-              <span className="work-amount num">{moneyExact(r.amount)}</span>
+              <span
+                className={'work-amount num' + (r.counted ? '' : ' not-counted')}
+                title={r.counted ? undefined : 'Not counted: this workplace’s pay comes from bank deposits'}
+              >
+                {moneyExact(r.amount)}
+                {!r.counted && <span className="muted small block">not counted</span>}
+              </span>
               <span className="work-action">
                 <button
                   className="button quiet small"

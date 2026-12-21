@@ -2,6 +2,7 @@ import { annualIncome } from './earnings';
 import type { Backup } from './backup';
 import { lastDay } from './hours';
 import type { Employment } from './types';
+import { countsAsPay } from './pay-source';
 import { localFields, rateFor, sessionMs } from './time';
 
 // Every amount earned, as one line per workplace per day, so any period can be
@@ -17,6 +18,7 @@ export type Line = {
   amount: number;
   direct: boolean; // Tips paid straight to the worker
   employment: Employment; // The workplace's employment type, for CPP and EI
+  takeHome: boolean; // Recorded after tax, so not taxed again
 };
 
 function nextMidnight(ms: number) {
@@ -27,17 +29,21 @@ function nextMidnight(ms: number) {
 export function ledger({ workplaces, tasks }: Backup, now: number): Line[] {
   const lines: Line[] = [];
   const kinds = new Map(workplaces.map((w) => [w.id, w.employment ?? 'employee']));
+  const afterTax = new Set(workplaces.filter((w) => w.takeHome).map((w) => w.id));
+  const bankOnly = new Set(workplaces.filter((w) => w.payFrom === 'bank').map((w) => w.id));
   for (const wp of workplaces) {
     const employment = kinds.get(wp.id)!;
+    const takeHome = afterTax.has(wp.id);
     for (const e of wp.hoursEntries ?? [])
       lines.push({
         day: lastDay(e),
         workplaceId: wp.id,
         source: 'hours',
         hours: e.hours,
-        amount: e.hours * (e.hourlyRate ?? 0),
+        amount: countsAsPay(wp) ? e.hours * (e.hourlyRate ?? 0) : 0,
         direct: false,
         employment,
+        takeHome,
       });
     for (const e of wp.extraPay ?? [])
       lines.push({
@@ -45,9 +51,10 @@ export function ledger({ workplaces, tasks }: Backup, now: number): Line[] {
         workplaceId: wp.id,
         source: e.kind,
         hours: 0,
-        amount: e.amount,
+        amount: countsAsPay(wp, e) ? e.amount : 0,
         direct: e.direct,
         employment,
+        takeHome,
       });
   }
   for (const task of tasks)
@@ -62,9 +69,10 @@ export function ledger({ workplaces, tasks }: Backup, now: number): Line[] {
           workplaceId: task.workplaceId,
           source: 'timed',
           hours,
-          amount: hours * rate,
+          amount: bankOnly.has(task.workplaceId) ? 0 : hours * rate,
           direct: false,
           employment: kinds.get(task.workplaceId) ?? 'employee',
+          takeHome: afterTax.has(task.workplaceId),
         });
       }
     }
@@ -130,7 +138,7 @@ export const inRange = (lines: Line[], from: string, to: string) =>
 export function annual(lines: Line[]) {
   const { add, income, split } = annualIncome();
   for (const line of lines) {
-    add(Number(line.day.slice(0, 4)), line.amount, line.employment, line.direct);
+    add(Number(line.day.slice(0, 4)), line.amount, line.employment, line.direct, line.takeHome);
   }
   return { income, ...split };
 }

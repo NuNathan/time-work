@@ -60,3 +60,12 @@ export function parseMoney(input: string) {
   const value = Number(clean);
   return Number.isFinite(value) ? value : null;
 }
+
+/** A number of months as years and months, like "4 yrs 3 mo". */
+export function duration(months: number) {
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  const y = years ? `${years} yr${years === 1 ? '' : 's'}` : '';
+  const m = rest || !years ? `${rest} mo` : '';
+  return [y, m].filter(Boolean).join(' ');
+}

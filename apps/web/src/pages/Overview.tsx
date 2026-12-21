@@ -5,11 +5,12 @@ import { useLedgers } from '../data';
 import { LiveWork } from '../live';
 import { hours, money, monthLong, monthRange, monthShort } from '../format';
 import { ColumnChart, SegmentedBar, type Series } from '../charts';
-import { Empty, PageHead, Select } from '../ui';
+import { Empty, Icon, PageHead, Select } from '../ui';
+import { OverviewMoney } from './OverviewMoney';
 import { scoped, useViewer } from '../viewer';
 import { householdTax, periodRange, periods, seriesColors, type Period } from '../analysis';
 
-export function Overview() {
+export function Overview({ local = false }: { local?: boolean }) {
   const viewer = useViewer();
   const people = scoped(viewer);
   const { loaded, people: ledgers } = useLedgers(people, viewer.now);
@@ -96,10 +97,21 @@ export function Overview() {
   return (
     <div className="page">
       <PageHead title="Overview">
-        {together
-          ? 'Everyone in your household, added together. Taxes are estimated for each person on their own income.'
-          : 'Your hours and earnings across all workplaces.'}
+        {local
+          ? 'Your hours and earnings across all workplaces.'
+          : 'Where you stand: your money, this month’s budget, your plans, and what you’ve earned.'}
       </PageHead>
+      {!local && <OverviewMoney />}
+      {!local && (
+        <h2 className="overview-section">
+          <Icon name="clock" size={18} /> Work and pay
+          <span className="muted small">
+            {together
+              ? 'Everyone in your household, added together. Taxes are estimated for each person on their own income.'
+              : 'Your hours and earnings across all workplaces.'}
+          </span>
+        </h2>
+      )}
       <div className="filters">
         <ScopeSelect />
         <Select label="Period" value={period} options={periods} onChange={setPeriod} />

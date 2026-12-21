@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  cadenceOf,
+  coveredBy,
+  detectRecurring,
+  estimateBudget,
+  goalPlan,
+  grossUp,
+  incomeSources,
+  isCashDeposit,
+  matchesRule,
+  matchTransfers,
+  monthFlow,
+  regularTransfers,
+  sourceKey,
+  type BankTxn,
+} from '../src/bank';
+import { estimateTaxes } from '../src/taxes';
+import { blindIndex, open, seal } from '../src/vault';
+
+let next = 0;
+const txn = (day: string, amount: number, name: string, extra: Partial<BankTxn> = {}): BankTxn => ({
+  id: 't' + next++,
+  accountId: 'chequing',
+  day,
+  amount,
+  name,
+  merchant: null,
+  category: null,
+  detailed: null,
+  channel: null,
+  pending: false,
+  ...extra,
+});
+
+test('source keys ignore payment noise', () => {
+  assert.equal(sourceKey({ name: 'POS PURCHASE NETFLIX.COM 866-579', merchant: null }), 'netflix');
+  assert.equal(sourceKey({ name: 'whatever', merchant: 'Netflix' }), 'netflix');
+});
+
+test('cadence needs gaps that agree', () => {
+  assert.equal(cadenceOf(['2026-01-01', '2026-02-01', '2026-03-01']), 'monthly');
+  assert.equal(cadenceOf(['2026-01-02', '2026-01-16', '2026-01-30', '2026-02-13']), 'biweekly');
+  assert.equal(cadenceOf(['2026-01-01', '2026-01-09', '2026-03-20']), null);
+  // Two weekly payments aren't enough to call it weekly.
+  assert.equal(cadenceOf(['2026-01-01', '2026-01-08']), null);
+});
+
+test('recurring costs are found, and one-off or stopped ones are not', () => {
+  const rent = { category: 'RENT_AND_UTILITIES', detailed: 'RENT_AND_UTILITIES_RENT' };
+  const txns = [
+    txn('2026-09-01', 1800, 'Rent payment', rent),
+    txn('2026-10-01', 1800, 'Rent payment', rent),
+    txn('2026-11-01', 1800, 'Rent payment', rent),
+    txn('2026-12-01', 1800, 'Rent payment', rent),
+    txn('2026-10-12', 16.99, 'NETFLIX.COM', { category: 'ENTERTAINMENT' }),
+    txn('2026-11-12', 16.99, 'NETFLIX.COM', { category: 'ENTERTAINMENT' }),
+    txn('2026-12-12', 16.99, 'NETFLIX.COM', { category: 'ENTERTAINMENT' }),
+    // Stopped in the summer.
+    txn('2026-05-03', 60, 'Gym Club', { category: 'PERSONAL_CARE' }),
+    txn('2026-06-03', 60, 'Gym Club', { category: 'PERSONAL_CARE' }),
+    // Groceries at varying amounts are not a regular cost.
+    txn('2026-11-02', 84, 'Grocer', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    txn('2026-12-02', 152, 'Grocer', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    // A transfer is not a cost.
+    txn('2026-11-05', 500, 'E-TRANSFER SENT', { category: 'TRANSFER_OUT' }),
+    txn('2026-12-05', 500, 'E-TRANSFER SENT', { category: 'TRANSFER_OUT' }),
+  ];
+  const found = detectRecurring(txns, '2026-12-20');
+  assert.deepEqual(
+    found.map((f) => [f.name, f.cadence, f.monthly, f.category]),
+    [
+      ['Rent', 'monthly', 1800, 'Rent'],
+      ['Netflix', 'monthly', 16.99, 'Entertainment'],
+    ],
+  );
+  assert.equal(coveredBy(found[0], ['Food', 'Savings']), undefined);
+  assert.equal(coveredBy(found[0], ['Rent or mortgage']), 'Rent or mortgage');
+  assert.equal(coveredBy(found[0], ['rent']), 'rent');
+});
+
+test('a budget estimate averages each category per month', () => {
+  const txns = [
+    txn('2026-10-01', 300, 'Grocer', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    txn('2026-11-01', 300, 'Grocer', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    txn('2026-12-01', 300, 'Grocer', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    txn('2026-09-25', 900, 'Payroll', { category: 'INCOME' }),
+  ];
+  const estimate = estimateBudget(txns, '2026-12-28');
+  assert.deepEqual(estimate, [{ name: 'Groceries', amount: 310 }]);
+});
+
+test('regular costs with their own line are left out of the category estimate', () => {
+  const fun = { category: 'ENTERTAINMENT', detailed: 'ENTERTAINMENT_TV_AND_MOVIES' };
+  const txns = [
+    txn('2026-10-02', 20, 'Netflix', fun),
+    txn('2026-11-02', 20, 'Netflix', fun),
+    txn('2026-12-02', 20, 'Netflix', fun),
+    txn('2026-10-15', 90, 'Cinema', fun),
+    txn('2026-11-15', 90, 'Cinema', fun),
+    txn('2026-12-15', 90, 'Cinema', fun),
+  ];
+  assert.deepEqual(estimateBudget(txns, '2026-12-28'), [{ name: 'Entertainment', amount: 115 }]);
+  const netflix = sourceKey(txns[0]);
+  assert.deepEqual(estimateBudget(txns, '2026-12-28', new Set([netflix])), [
+    { name: 'Entertainment', amount: 95 },
+  ]);
+  // Only the regular cost: nothing left over for the category.
+  assert.deepEqual(estimateBudget(txns.slice(0, 3), '2026-12-28', new Set([netflix])), []);
+});
+
+test('pay and cash deposits are grouped by source and account', () => {
+  const pay = { category: 'INCOME', detailed: 'INCOME_WAGES' };
+  const txns = [
+    txn('2026-11-06', -1200, 'ACME CORP PAYROLL', pay),
+    txn('2026-11-20', -1200, 'ACME CORP PAYROLL', pay),
+    txn('2026-12-04', -1250, 'ACME CORP PAYROLL', pay),
+    txn('2026-12-06', -140, 'ATM CASH DEPOSIT', { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_DEPOSIT' }),
+    txn('2026-12-07', -60, 'Coffee refund', { category: 'FOOD_AND_DRINK' }),
+  ];
+  const sources = incomeSources(txns, '2026-12-20');
+  assert.deepEqual(
+    sources.map((s) => [s.kind, s.key, s.count, s.typical, s.cadence]),
+    [
+      ['source', 'acme payroll', 3, 1200, 'biweekly'],
+      ['cash', 'cash', 1, 140, null],
+    ],
+  );
+  assert.ok(isCashDeposit(txns[3]));
+  const rule = { match: { kind: 'cash' as const }, accountId: 'chequing', from: '2026-12-01' };
+  assert.ok(matchesRule(txns[3], rule));
+  assert.ok(!matchesRule(txns[3], { ...rule, accountId: 'savings' }));
+  assert.ok(!matchesRule(txns[0], { match: { kind: 'source', key: 'acme payroll' }, from: '2026-12-01' }));
+});
+
+test('grossing up a paycheque leaves the same take-home after tax', () => {
+  const gross = grossUp(1500, 26, 'ON', 'employee', 2026);
+  assert.ok(gross > 1500);
+  const net = estimateTaxes(new Map([[2026, gross * 26]]), {}, 'ON')!.netIncome / 26;
+  assert.ok(Math.abs(net - 1500) < 1, `net ${net}`);
+});
+
+test('transfers between household members match by amount and day', () => {
+  const t = (day: string, amount: number, name: string) =>
+    txn(day, amount, name, { category: amount > 0 ? 'TRANSFER_OUT' : 'TRANSFER_IN' });
+  const members = [
+    { userId: 'alex', firstName: 'Alex', txn: t('2026-10-28', 900, 'E-TRANSFER TO SAM') },
+    { userId: 'sam', firstName: 'Sam', txn: t('2026-10-29', -900, 'E-TRANSFER FROM ALEX') },
+    { userId: 'alex', firstName: 'Alex', txn: t('2026-11-28', 900, 'INTERAC E-TRANSFER') },
+    { userId: 'sam', firstName: 'Sam', txn: t('2026-11-28', -900, 'INTERAC E-TRANSFER') },
+    // Same amount but too far apart.
+    { userId: 'alex', firstName: 'Alex', txn: t('2026-12-01', 50, 'E-TRANSFER') },
+    { userId: 'sam', firstName: 'Sam', txn: t('2026-12-12', -50, 'E-TRANSFER') },
+  ];
+  const found = matchTransfers(members);
+  assert.deepEqual(
+    found.map((f) => [f.from, f.to, f.amount, f.day, f.named]),
+    [
+      ['alex', 'sam', 900, '2026-11-28', false],
+      ['alex', 'sam', 900, '2026-10-28', true],
+    ],
+  );
+  assert.deepEqual(regularTransfers(found), [{ from: 'alex', to: 'sam', amount: 900, months: 2 }]);
+});
+
+test('a goal with a date needs a monthly amount; one with a monthly amount gets a date', () => {
+  const dated = goalPlan(
+    { target: 10000, saved: 4000, startSaved: 4000, startDay: '2026-12-20', targetDay: '2027-12-20' },
+    '2026-12-20',
+  );
+  assert.equal(dated.left, 6000);
+  assert.ok(Math.abs(dated.monthly - 500) < 1);
+  const paced = goalPlan(
+    { target: 10000, saved: 4000, startSaved: 2000, startDay: '2026-08-20', monthly: 500 },
+    '2026-12-20',
+  );
+  assert.equal(paced.monthsLeft, 12);
+  assert.equal(paced.finishDay?.slice(0, 7), '2027-12');
+  assert.ok(paced.pace! >= 490 && paced.onTrack);
+  const done = goalPlan({ target: 100, saved: 120, startSaved: 0, startDay: '2026-01-01' }, '2026-12-20');
+  assert.ok(done.done);
+});
+
+test('sealed values open only with the same key and context', async () => {
+  const key = 'a'.repeat(64);
+  const sealed = await seal({ amount: 12.5 }, key, 'user1');
+  assert.notEqual(sealed, await seal({ amount: 12.5 }, key, 'user1'));
+  assert.deepEqual(await open(sealed, key, 'user1'), { amount: 12.5 });
+  await assert.rejects(open(sealed, key, 'user2'));
+  await assert.rejects(open(sealed, 'b'.repeat(64), 'user1'));
+  assert.equal(await blindIndex('txn_1', key, 'user1'), await blindIndex('txn_1', key, 'user1'));
+  assert.notEqual(await blindIndex('txn_1', key, 'user1'), await blindIndex('txn_1', key, 'user2'));
+});
+
+test('the month so far counts money in and out, but not moves between own accounts', () => {
+  const t = (day: string, amount: number, name: string, accountId: string, extra: Partial<BankTxn> = {}) =>
+    txn(day, amount, name, { accountId, ...extra });
+  const flow = monthFlow([
+    t('2026-12-05', -810, 'Payroll', 'chequing', { category: 'INCOME', detailed: 'INCOME_WAGES' }),
+    t('2026-12-06', -500, 'ATM Cash Deposit', 'chequing', { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_DEPOSIT' }),
+    t('2026-12-07', 60, 'Grocer', 'card', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    t('2026-12-08', -15, 'Grocer refund', 'card', { category: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }),
+    // Paying the card from chequing, and moving money to savings: not in or out.
+    t('2026-12-10', 200, 'Card payment', 'chequing', { category: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' }),
+    t('2026-12-11', -200, 'Payment thank you', 'card', { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' }),
+    t('2026-12-12', 300, 'Transfer to savings', 'chequing', { category: 'TRANSFER_OUT', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }),
+    t('2026-12-12', -300, 'Transfer from chequing', 'savings', { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' }),
+    // An e-transfer to someone else is money out.
+    t('2026-12-14', 900, 'E-Transfer to Sam', 'chequing', { category: 'TRANSFER_OUT', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }),
+  ]);
+  assert.equal(flow.moneyIn, 1325);
+  assert.equal(flow.moneyOut, 960);
+  assert.equal(flow.net, 365);
+  assert.deepEqual(flow.in.map((l) => [l.label, l.amount]), [
+    ['Pay', 810],
+    ['Cash deposits', 500],
+    ['Refunds and returns', 15],
+  ]);
+  assert.deepEqual(flow.out.map((l) => [l.label, l.amount]), [
+    ['Sent to other people', 900],
+    ['Groceries', 60],
+  ]);
+  assert.equal(flow.moved.length, 4);
+});
+
+test('matchSpending sorts spending into budget lines', async () => {
+  const { matchSpending, monthFlow } = await import('../src/bank');
+  const base = { accountId: 'chq', merchant: null, channel: null, pending: false };
+  const t = (id: string, amount: number, name: string, category: string | null, detailed: string | null, merchant: string | null = null) => ({
+    ...base, id, day: '2026-12-05', amount, name, category, detailed, merchant,
+  });
+  const txns = [
+    t('1', 15.99, 'NETFLIX.COM', 'ENTERTAINMENT', 'ENTERTAINMENT_TV_AND_MOVIES', 'Netflix'),
+    t('2', 80, 'SAFEWAY', 'FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES', 'Safeway'),
+    t('3', 25, 'MCDONALDS', 'FOOD_AND_DRINK', 'FOOD_AND_DRINK_FAST_FOOD', "McDonald's"),
+    t('4', 60, 'SHELL', 'TRANSPORTATION', 'TRANSPORTATION_GAS', 'Shell'),
+    t('5', 700, 'E-TRANSFER TO SAM', 'TRANSFER_OUT', 'TRANSFER_OUT_ACCOUNT_TRANSFER'),
+    t('6', 40, 'BEST BUY', 'GENERAL_MERCHANDISE', 'GENERAL_MERCHANDISE_ELECTRONICS', 'Best Buy'),
+    t('7', -20, 'SAFEWAY REFUND', 'FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES', 'Safeway'),
+    t('8', 12, 'SPOTIFY', 'ENTERTAINMENT', 'ENTERTAINMENT_MUSIC_AND_AUDIO', 'Spotify'),
+  ];
+  const m = matchSpending(
+    monthFlow(txns),
+    [
+      { id: 'netflix', name: 'Netflix', group: 'Streaming' },
+      { id: 'food', name: 'Food' },
+      { id: 'disney', name: 'Disney+', group: 'Streaming' },
+    ],
+    new Map([['4', 'food']]),
+    [{ id: 'rent', name: 'Rent' }],
+    [{ day: '2026-12-06', amount: 700 }],
+  );
+  assert.deepEqual(m.byLine.get('netflix')?.map((x) => x.id), ['1']);
+  // Groceries and eating out are both "food"; the logged gas purchase too.
+  assert.deepEqual(m.byLine.get('food')?.map((x) => x.id).sort(), ['2', '3', '4', '7']);
+  assert.deepEqual(m.household.get('sent')?.map((x) => x.id), ['5']);
+  // Spotify has no line, but entertainment fits the Streaming group.
+  assert.deepEqual(m.byGroup.get('Streaming')?.map((x) => x.id), ['8']);
+  assert.deepEqual(m.unplanned.map((l) => l.label), ['Shopping']);
+});

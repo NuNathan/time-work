@@ -5,6 +5,7 @@ import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
 import { Icon, PageHead } from '../ui';
 import { useViewer } from '../viewer';
+import { HouseholdTaxSection } from '../household-tax';
 
 const reason = (e: unknown) =>
   e instanceof ConvexError
@@ -220,6 +221,8 @@ export function HouseholdPage() {
             </div>
             {removing.error && <p className="error small">{removing.error}</p>}
           </section>
+
+          {household.members.length > 1 && <HouseholdTaxSection />}
 
           <section className="panel">
             <h2>Leave {household.name}</h2>

@@ -21,6 +21,11 @@ export type Employment = 'employee' | 'self' | 'noEi';
 
 export interface Workplace {
   employment?: Employment;
+  // Pay here is recorded after tax (take-home), so it isn't taxed again.
+  takeHome?: boolean;
+  // 'bank': pay here counts only from bank deposits matched to it. Logged
+  // hours and entries are kept for the person's records but aren't income.
+  payFrom?: 'bank';
   weeklyHours?: number | null;
   hoursEntries?: HoursEntry[];
   tips?: 'direct' | 'payroll' | null; // How this job pays tips, if it does

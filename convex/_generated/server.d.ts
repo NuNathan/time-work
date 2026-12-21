@@ -30,6 +30,10 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly BANK_DATA_KEY: string;
+  readonly PLAID_CLIENT_ID: string | undefined;
+  readonly PLAID_ENV: "sandbox" | "production" | undefined;
+  readonly PLAID_SECRET: string | undefined;
   readonly TWO_FACTOR_KEY: string;
 };
 

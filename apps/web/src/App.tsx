@@ -18,6 +18,8 @@ import { Account } from './pages/Account';
 import { Workplaces } from './pages/Workplaces';
 import { Work } from './pages/Work';
 import { Task } from './pages/Task';
+import { Bank } from './pages/Bank';
+import { SavingsLoans } from './pages/SavingsLoans';
 
 export function App() {
   const { isLoading, isAuthenticated } = useConvexAuth();
@@ -79,14 +81,17 @@ function SignedOut() {
   );
 }
 
-const pages: { route: string; label: string; icon: IconName }[] = [
+// Grouped in the rail: what you earn, what you do with it, who you share it with.
+const pages: { route: string; label: string; icon: IconName; group?: string }[] = [
   { route: 'overview', label: 'Overview', icon: 'overview' },
-  { route: 'work', label: 'My work', icon: 'clock' },
-  { route: 'workplaces', label: 'Workplaces', icon: 'workplaces' },
-  { route: 'taxes', label: 'Taxes', icon: 'taxes' },
-  { route: 'budget', label: 'Budget', icon: 'budget' },
-  { route: 'flow', label: 'Money flow', icon: 'flow' },
-  { route: 'household', label: 'Household', icon: 'household' },
+  { route: 'work', label: 'My work', icon: 'clock', group: 'Work' },
+  { route: 'workplaces', label: 'Workplaces', icon: 'workplaces', group: 'Work' },
+  { route: 'taxes', label: 'Taxes', icon: 'taxes', group: 'Work' },
+  { route: 'budget', label: 'Budget', icon: 'budget', group: 'Money' },
+  { route: 'flow', label: 'Money flow', icon: 'flow', group: 'Money' },
+  { route: 'savings', label: 'Savings & loans', icon: 'savings', group: 'Money' },
+  { route: 'bank', label: 'Banking', icon: 'bank', group: 'Money' },
+  { route: 'household', label: 'Household', icon: 'household', group: 'Sharing' },
 ];
 
 function Shell({
@@ -133,7 +138,7 @@ function Shell({
       : people.some((p) => p.userId === chosen)
         ? chosen
         : me.id;
-  const viewer: Viewer = { me, household, people, scope, setScope, now };
+  const viewer: Viewer = { me, household, people, scope, setScope, now, local: !!exitLocal };
   const page =
     route === 'work' ? (
       <Work />
@@ -147,12 +152,16 @@ function Shell({
       <Budget />
     ) : route === 'flow' ? (
       <Flow />
+    ) : route === 'bank' ? (
+      <Bank />
+    ) : route === 'savings' ? (
+      <SavingsLoans />
     ) : route === 'household' ? (
       <HouseholdPage />
     ) : route === 'account' ? (
       <Account exitLocal={exitLocal} setLocalProvince={setLocalProvince} />
     ) : (
-      <Overview />
+      <Overview local={!!exitLocal} />
     );
   return (
     <ViewerContext.Provider value={viewer}>
@@ -163,7 +172,12 @@ function Shell({
             Timework
           </a>
           <nav className="nav" aria-label="Pages">
-            {accessible.map((p) => (
+            {accessible.map((p, i) => [
+              p.group && p.group !== accessible[i - 1]?.group && (
+                <span key={'g:' + p.group} className="nav-group">
+                  {p.group}
+                </span>
+              ),
               <a
                 key={p.route}
                 href={'#/' + p.route}
@@ -175,8 +189,8 @@ function Shell({
               >
                 <Icon name={p.icon} />
                 {p.label}
-              </a>
-            ))}
+              </a>,
+            ])}
             <a
               href="#/account"
               aria-current={route === 'account' ? 'page' : undefined}

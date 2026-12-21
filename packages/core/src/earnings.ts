@@ -1,6 +1,7 @@
 import { lastDay } from './hours';
 import type { Employment, Task, Workplace } from './types';
 import { rateFor, sessionMs } from './time';
+import { countsAsPay } from './pay-source';
 
 // Keep enough detail for both pensionable and insurable pay. Quebec's
 // declared tips can be pensionable even at jobs exempt from EI.
@@ -10,17 +11,26 @@ export function annualIncome() {
   const noEi = new Map<number, number>();
   const directTips = new Map<number, number>();
   const noEiTips = new Map<number, number>();
-  function add(year: number, amount: number, employment: Employment = 'employee', direct = false) {
+  // Pay already after tax: counted as income, left out of the tax estimate.
+  const takeHome = new Map<number, number>();
+  function add(
+    year: number,
+    amount: number,
+    employment: Employment = 'employee',
+    direct = false,
+    afterTax = false,
+  ) {
     if (!amount) return;
     const increase = (m: Map<number, number>) => m.set(year, (m.get(year) ?? 0) + amount);
     increase(income);
-    if (employment === 'self') increase(self);
+    if (afterTax) increase(takeHome);
+    else if (employment === 'self') increase(self);
     else if (direct) {
       increase(directTips);
       if (employment === 'noEi') increase(noEiTips);
     } else if (employment === 'noEi') increase(noEi);
   }
-  return { add, income, split: { self, directTips, noEi, noEiTips } };
+  return { add, income, split: { self, directTips, noEi, noEiTips, takeHome } };
 }
 
 export function calcEarnings(
@@ -39,17 +49,18 @@ export function calcEarnings(
     for (const entry of wp.extraPay ?? []) {
       const year = Number(entry.day.slice(0, 4));
       if (currentYearOnly && year !== currentYear) continue;
+      if (!countsAsPay(wp, entry)) continue;
       if (entry.kind !== 'salary' && wp.employment !== 'self') row.extra += entry.amount;
       row.earnings += entry.amount;
-      add(year, entry.amount, wp.employment, entry.direct);
+      add(year, entry.amount, wp.employment, entry.direct, wp.takeHome);
     }
     for (const entry of wp.hoursEntries ?? []) {
       const year = Number(lastDay(entry).slice(0, 4));
       if (currentYearOnly && year !== currentYear) continue;
-      const pay = entry.hours * (entry.hourlyRate ?? 0);
+      const pay = countsAsPay(wp) ? entry.hours * (entry.hourlyRate ?? 0) : 0;
       row.hours += entry.hours;
       row.earnings += pay;
-      add(year, pay, wp.employment);
+      add(year, pay, wp.employment, false, wp.takeHome);
     }
     if (row.hours || row.earnings) amounts.set(wp.id, row);
   }
@@ -71,10 +82,11 @@ export function calcEarnings(
           sessionMs(log, now, new Date(year, 0, 1).getTime(), new Date(year + 1, 0, 1).getTime()) /
           3600000;
         if (!hours) continue;
-        const pay = hours * (rateFor(task, log) ?? 0);
+        const place = places.get(task.workplaceId);
+        const pay = countsAsPay(place) ? hours * (rateFor(task, log) ?? 0) : 0;
         row.earnings += pay;
         row.hours += hours;
-        add(year, pay, places.get(task.workplaceId)?.employment);
+        add(year, pay, place?.employment, false, place?.takeHome);
       }
     }
     if (row.hours) amounts.set(task.workplaceId, row);

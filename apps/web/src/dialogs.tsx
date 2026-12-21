@@ -1,4 +1,5 @@
 import { BrowserWorkContext } from './browser-work';
+import { ViewerContext } from './viewer';
 import {
   useContext,
   useEffect,
@@ -211,20 +212,27 @@ function PlacePicker({
 
 export function WorkplaceDialog({
   workplace: w,
+  initialName,
   onClose,
   onSaved,
 }: {
   workplace?: Workplace;
+  /** A starting name for a new workplace, like the payer on a bank deposit. */
+  initialName?: string;
   onClose: () => void;
   onSaved?: (w: Workplace) => void;
 }) {
   const save = useSave();
-  const [name, setName] = useState(w?.name ?? '');
+  const [name, setName] = useState(w?.name ?? initialName?.slice(0, 60) ?? '');
   const [rate, setRate] = useState(w?.hourlyRate?.toString() ?? '');
   const [weekly, setWeekly] = useState(w?.weeklyHours?.toString() ?? '');
   const [employment, setEmployment] = useState<Employment>(employmentOf(w ?? {}));
   const [tips, setTips] = useState<'none' | 'direct' | 'payroll'>(w?.tips ?? 'none');
   const [color, setColor] = useState(w?.color ?? workplaceColors.Iris);
+  const [takeHome, setTakeHome] = useState(!!w?.takeHome);
+  const [payFrom, setPayFrom] = useState<'logged' | 'bank'>(w?.payFrom ?? 'logged');
+  // Outside the signed-in shell there's no bank to take deposits from.
+  const local = useContext(ViewerContext)?.local ?? true;
   const self = employment === 'self';
   // Self-employed work has no paycheque, so its tips are paid directly.
   const tipsPaid = self && tips === 'payroll' ? 'direct' : tips;
@@ -249,6 +257,12 @@ export function WorkplaceDialog({
     // An employee is the default, so it isn't stored.
     if (employment === 'employee') delete next.employment;
     else next.employment = employment;
+    // Before tax is the default, so it isn't stored.
+    if (takeHome) next.takeHome = true;
+    else delete next.takeHome;
+    // Logged work is the default, so it isn't stored.
+    if (payFrom === 'bank') next.payFrom = 'bank';
+    else delete next.payFrom;
     if (await save.run(workplaceChange(next))) {
       onClose();
       onSaved?.(next);
@@ -307,6 +321,62 @@ export function WorkplaceDialog({
             </label>
           ))}
           <p className="muted small">This determines estimated taxes and contributions.</p>
+        </fieldset>
+        {(!local || w?.payFrom === 'bank') && (
+          <fieldset className="choices">
+            <legend>Count pay from</legend>
+            <label className="choice">
+              <input
+                type="radio"
+                name="payFrom"
+                checked={payFrom === 'logged'}
+                onChange={() => setPayFrom('logged')}
+              />
+              <span>
+                <b>The work I log</b>
+                <span className="muted small block">
+                  Hours, shifts, tips and other pay you enter count as income.
+                </span>
+              </span>
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="payFrom"
+                checked={payFrom === 'bank'}
+                onChange={() => setPayFrom('bank')}
+              />
+              <span>
+                <b>Bank deposits only</b>
+                <span className="muted small block">
+                  Keep logging hours and shifts for your records, but only deposits matched to this
+                  workplace in Banking, Pay count as income.
+                </span>
+              </span>
+            </label>
+          </fieldset>
+        )}
+        <fieldset className="choices">
+          <legend>The pay you record here is</legend>
+          <label className="choice">
+            <input type="radio" name="takeHome" checked={!takeHome} onChange={() => setTakeHome(false)} />
+            <span>
+              <b>Before tax</b>
+              <span className="muted small block">
+                Your rate and pay before anything is taken off. Timework estimates the tax.
+              </span>
+            </span>
+          </label>
+          <label className="choice">
+            <input type="radio" name="takeHome" checked={takeHome} onChange={() => setTakeHome(true)} />
+            <span>
+              <b>Take-home pay</b>
+              <span className="muted small block">
+                What you actually get, with tax already taken off. It counts as income but isn’t in
+                the tax estimate, so it isn’t taxed twice.
+              </span>
+            </span>
+          </label>
         </fieldset>
         <div className="field">
           <span>Tips</span>
@@ -524,6 +594,7 @@ export function HoursDialog({
             </span>
           </label>
         )}
+        <RecordOnly w={w} what="these hours" />
         <Problem text={save.error} />
         <Actions
           busy={save.busy}
@@ -656,6 +727,7 @@ export function ExtraDialog({
             placeholder={tips ? 'e.g. Patio shift' : 'e.g. Holiday bonus'}
           />
         </label>
+        <RecordOnly w={w} what="this pay" />
         <Problem text={save.error} />
         <Actions
           busy={save.busy}
@@ -1106,5 +1178,16 @@ export function ConfirmDialog({
         <Actions busy={save.busy} label={action} danger onClose={onClose} />
       </form>
     </Dialog>
+  );
+}
+
+/** For a workplace paid from bank deposits, what logged pay counts for. */
+function RecordOnly({ w, what }: { w: Pick<Workplace, 'name' | 'payFrom'>; what: string }) {
+  if (w.payFrom !== 'bank') return null;
+  return (
+    <p className="muted small">
+      {w.name} counts pay from bank deposits only, so {what} {what.endsWith('s') ? 'are' : 'is'}{' '}
+      kept as a record and won’t add to your income.
+    </p>
   );
 }

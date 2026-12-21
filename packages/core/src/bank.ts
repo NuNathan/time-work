@@ -1,0 +1,768 @@
+import tables from './tax-brackets.json';
+import { estimateTaxes } from './taxes';
+import { nameKey } from './budget';
+import type { Province } from './profile';
+import type { Employment } from './types';
+
+// Reading bank transactions: regular costs, pay deposits, transfers between
+// household members and savings goal math. Amounts follow Plaid: positive is
+// money leaving the account, negative is money coming in. Categories are
+// Plaid's personal finance categories (primary and detailed).
+
+export type BankTxn = {
+  id: string;
+  accountId: string;
+  day: string; // YYYY-MM-DD
+  amount: number;
+  name: string;
+  merchant: string | null;
+  category: string | null;
+  detailed: string | null;
+  channel: string | null;
+  pending: boolean;
+};
+
+/** Chequing, savings and credit cards: where spending and pay show up. */
+export const spendingAccount = (type: string) => type === 'depository' || type === 'credit';
+
+const DAY = 86400000;
+const MONTH_DAYS = 365.25 / 12;
+const dayNumber = (day: string) =>
+  Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) / DAY;
+const daysBetween = (a: string, b: string) => Math.round(dayNumber(b) - dayNumber(a));
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function median(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// Words that say how a payment was made rather than who it was to.
+const NOISE = new Set(
+  (
+    'pos purchase debit credit card visa mc mastercard interac preauthorized pre authorized ' +
+    'preauth pap pad payment pmt bill online www com ca inc ltd llc co corp the recurring autopay ' +
+    'ach withdrawal tfr sq tst paypal apple pay google from to ref id no web'
+  ).split(' '),
+);
+
+/** Groups payments to or from the same place: "NETFLIX.COM 866-579" and "Netflix" match. */
+export function sourceKey(t: Pick<BankTxn, 'name' | 'merchant'>) {
+  const words = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z]+/g, ' ')
+      .split(' ')
+      .filter((w) => w.length > 1);
+  const raw = words(t.merchant || t.name);
+  const kept = raw.filter((w) => !NOISE.has(w));
+  return (kept.length ? kept : raw).slice(0, 3).join(' ') || 'unknown';
+}
+
+/** A readable name for a payment source. */
+export function sourceName(t: Pick<BankTxn, 'name' | 'merchant'>) {
+  if (t.merchant) return t.merchant;
+  return sourceKey(t)
+    .split(' ')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+const TRANSFER_WORDS = /\b(e-?transfer|etransfer|e-?tfr|interac|transfer|xfer|zelle|venmo|e transfer)\b/i;
+
+/** Money moved between accounts or people, not spent or earned. */
+export function isTransfer(t: Pick<BankTxn, 'category' | 'detailed' | 'name'>) {
+  if (t.category === 'TRANSFER_IN' || t.category === 'TRANSFER_OUT') return true;
+  if (t.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT') return true;
+  return t.category === null && TRANSFER_WORDS.test(t.name);
+}
+
+/** A transfer that could be one person paying another. */
+export function isPersonTransfer(t: Pick<BankTxn, 'category' | 'detailed' | 'name'>) {
+  if (t.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT') return false;
+  if (t.detailed === 'TRANSFER_IN_DEPOSIT' || t.detailed === 'TRANSFER_OUT_WITHDRAWAL') return false;
+  return isTransfer(t) || TRANSFER_WORDS.test(t.name);
+}
+
+/** Cash put into an account at a branch or machine. */
+export function isCashDeposit(t: BankTxn) {
+  if (t.amount >= 0 || t.category === 'INCOME') return false;
+  if (t.detailed === 'TRANSFER_IN_DEPOSIT') return true;
+  return /\b(cash|atm|abm|branch|teller)\b/i.test(t.name) && /\bdeposit/i.test(t.name);
+}
+
+/** Pay from an employer or client. */
+export function isPayDeposit(t: BankTxn) {
+  if (t.amount >= 0) return false;
+  if (t.category === 'INCOME') return t.detailed !== 'INCOME_INTEREST_EARNED';
+  return /\b(payroll|pay roll|direct dep|salary|wages|paycheque|paycheck)\b/i.test(t.name);
+}
+
+export type Cadence = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'quarterly' | 'yearly';
+const CADENCES: { cadence: Cadence; days: number; slack: number }[] = [
+  { cadence: 'weekly', days: 7, slack: 2 },
+  { cadence: 'biweekly', days: 14, slack: 3 },
+  { cadence: 'semimonthly', days: MONTH_DAYS / 2, slack: 3 },
+  { cadence: 'monthly', days: MONTH_DAYS, slack: 5 },
+  { cadence: 'quarterly', days: MONTH_DAYS * 3, slack: 12 },
+  { cadence: 'yearly', days: 365.25, slack: 20 },
+];
+export const cadenceLabel: Record<Cadence, string> = {
+  weekly: 'Weekly',
+  biweekly: 'Every two weeks',
+  semimonthly: 'Twice a month',
+  monthly: 'Monthly',
+  quarterly: 'Every three months',
+  yearly: 'Yearly',
+};
+export const perYear: Record<Cadence, number> = {
+  weekly: 52,
+  biweekly: 26,
+  semimonthly: 24,
+  monthly: 12,
+  quarterly: 4,
+  yearly: 1,
+};
+
+/** How often dated events repeat, when most gaps between them agree. */
+export function cadenceOf(days: string[]): Cadence | null {
+  const unique = [...new Set(days)].sort();
+  if (unique.length < 2) return null;
+  const gaps = unique.slice(1).map((d, i) => daysBetween(unique[i], d));
+  const typical = median(gaps);
+  // Semimonthly (the 1st and 15th) and biweekly overlap; prefer biweekly.
+  const fit = CADENCES.find((c) => Math.abs(typical - c.days) <= c.slack);
+  if (!fit) return null;
+  const agree = gaps.filter((g) => Math.abs(g - fit.days) <= fit.slack * 1.5).length;
+  if (agree / gaps.length < 0.7) return null;
+  // A weekly or biweekly pattern needs a few repeats to be believable.
+  if (fit.days < 20 && unique.length < 3) return null;
+  return fit.cadence;
+}
+
+const nominal = (c: Cadence) => CADENCES.find((x) => x.cadence === c)!.days;
+
+/** The budget category a transaction belongs to, or null for transfers and income. */
+export function budgetCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'name'>) {
+  if (isTransfer(t)) return null;
+  const d = t.detailed ?? '';
+  switch (t.category) {
+    case 'INCOME':
+    case 'TRANSFER_IN':
+    case 'TRANSFER_OUT':
+    case 'LOAN_DISBURSEMENTS':
+      return null;
+    case 'RENT_AND_UTILITIES':
+      if (d.endsWith('_RENT')) return 'Rent';
+      if (d.endsWith('_INTERNET_AND_CABLE') || d.endsWith('_TELEPHONE'))
+        return 'Internet and phone';
+      return 'Utilities';
+    case 'LOAN_PAYMENTS':
+      if (d.endsWith('_MORTGAGE_PAYMENT')) return 'Mortgage';
+      if (d.endsWith('_CAR_PAYMENT')) return 'Car payment';
+      return 'Loan payments';
+    case 'FOOD_AND_DRINK':
+      return d.endsWith('_GROCERIES') ? 'Groceries' : 'Eating out';
+    case 'TRANSPORTATION':
+      return 'Transportation';
+    case 'TRAVEL':
+      return 'Travel';
+    case 'MEDICAL':
+      return 'Health';
+    case 'PERSONAL_CARE':
+      return 'Personal care';
+    case 'ENTERTAINMENT':
+      return 'Entertainment';
+    case 'GENERAL_MERCHANDISE':
+      return 'Shopping';
+    case 'HOME_IMPROVEMENT':
+      return 'Home';
+    case 'GENERAL_SERVICES':
+      return d.endsWith('_INSURANCE') ? 'Insurance' : 'Services';
+    case 'GOVERNMENT_AND_NON_PROFIT':
+      return d.endsWith('_DONATIONS') ? 'Donations' : 'Government and fees';
+    case 'BANK_FEES':
+      return 'Bank fees';
+    default:
+      return 'Other';
+  }
+}
+
+export type RecurringCost = {
+  key: string;
+  name: string;
+  cadence: Cadence;
+  typical: number; // A usual payment
+  monthly: number; // What it costs in an average month
+  lastDay: string;
+  count: number;
+  category: string; // Suggested budget category
+};
+
+/**
+ * Payments that repeat on a schedule at a similar amount and are still going:
+ * rent, bills, subscriptions, loan payments.
+ */
+export function detectRecurring(txns: BankTxn[], today: string): RecurringCost[] {
+  const groups = new Map<string, BankTxn[]>();
+  for (const t of txns) {
+    if (t.pending || t.amount <= 0 || daysBetween(t.day, today) > 400) continue;
+    if (budgetCategoryFor(t) === null) continue;
+    const key = sourceKey(t);
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const found: RecurringCost[] = [];
+  for (const [key, list] of groups) {
+    list.sort((a, b) => a.day.localeCompare(b.day));
+    const cadence = cadenceOf(list.map((t) => t.day));
+    if (!cadence) continue;
+    const last = list[list.length - 1];
+    // Stopped: the next payment is well overdue.
+    if (daysBetween(last.day, today) > nominal(cadence) * 1.5 + 5) continue;
+    const typical = median(list.map((t) => t.amount));
+    // Everyday shopping repeats too; only count it when the amount is steady,
+    // like a subscription. Bills may vary more.
+    const category = budgetCategoryFor(last)!;
+    const everyday = ['Groceries', 'Eating out', 'Shopping', 'Transportation', 'Other'];
+    const tolerance = everyday.includes(category) ? 0.1 : 0.35;
+    const steady = list.filter((t) => Math.abs(t.amount - typical) <= typical * tolerance).length;
+    if (steady / list.length < 0.66) continue;
+    found.push({
+      key,
+      name: sourceName(last),
+      cadence,
+      typical: round2(typical),
+      monthly: round2((typical * MONTH_DAYS) / nominal(cadence)),
+      lastDay: last.day,
+      count: list.length,
+      category,
+    });
+  }
+  return found.sort((a, b) => b.monthly - a.monthly);
+}
+
+/**
+ * Average monthly spending in each budget category over the last 90 days (or
+ * the history there is, at least a month), for starting a budget. Payments to
+ * the `except` sources (sourceKeys) are left out, for regular costs that get
+ * their own line.
+ */
+export function estimateBudget(txns: BankTxn[], today: string, except?: ReadonlySet<string>) {
+  const all = txns.filter(
+    (t) => !t.pending && daysBetween(t.day, today) <= 90 && daysBetween(t.day, today) >= 0,
+  );
+  // The span counts all history, so leaving a source out doesn't shorten it.
+  const window = except?.size ? all.filter((t) => !except.has(sourceKey(t))) : all;
+  if (!window.length) return [];
+  const earliest = all.reduce((a, t) => (t.day < a ? t.day : a), today);
+  const span = Math.max(30, Math.min(90, daysBetween(earliest, today)));
+  const totals = new Map<string, number>();
+  for (const t of window) {
+    const category = budgetCategoryFor(t);
+    // Refunds lower a category's total.
+    if (category) totals.set(category, (totals.get(category) ?? 0) + t.amount);
+  }
+  return [...totals]
+    .map(([name, total]) => ({ name, amount: Math.round((total * MONTH_DAYS) / span / 5) * 5 }))
+    .filter((c) => c.amount >= 5)
+    .sort((a, b) => b.amount - a.amount);
+}
+
+/** True when a budget already seems to have a line for this cost. */
+export function coveredBy(cost: Pick<RecurringCost, 'name' | 'category'>, names: string[]) {
+  const costName = nameKey(cost.name);
+  const category = nameKey(cost.category);
+  return names.find((n) => {
+    const k = nameKey(n);
+    return k === costName || k === category || costName.includes(k) || k.includes(costName);
+  });
+}
+
+export type IncomeSource = {
+  key: string; // A sourceKey, or 'cash' for cash deposits
+  kind: 'source' | 'cash';
+  name: string;
+  accountId: string;
+  count: number;
+  typical: number; // A usual deposit, as a positive amount
+  cadence: Cadence | null;
+  lastDay: string;
+  total: number; // Received in the last 90 days
+};
+
+/** Where money comes in from: pay deposits by payer, and cash deposits by account. */
+export function incomeSources(txns: BankTxn[], today: string): IncomeSource[] {
+  const groups = new Map<string, { kind: IncomeSource['kind']; list: BankTxn[] }>();
+  for (const t of txns) {
+    if (t.pending || t.amount >= 0) continue;
+    const cash = isCashDeposit(t);
+    if (!cash && !isPayDeposit(t)) continue;
+    const key = cash ? 'cash' : sourceKey(t);
+    const group = key + '|' + t.accountId;
+    const entry = groups.get(group) ?? { kind: cash ? 'cash' : 'source', list: [] };
+    entry.list.push(t);
+    groups.set(group, entry);
+  }
+  return [...groups]
+    .map(([group, { kind, list }]) => {
+      list.sort((a, b) => a.day.localeCompare(b.day));
+      const last = list[list.length - 1];
+      return {
+        key: group.slice(0, group.lastIndexOf('|')),
+        kind,
+        name: kind === 'cash' ? 'Cash deposits' : sourceName(last),
+        accountId: last.accountId,
+        count: list.length,
+        typical: round2(median(list.map((t) => -t.amount))),
+        cadence: kind === 'cash' ? null : cadenceOf(list.map((t) => t.day)),
+        lastDay: last.day,
+        total: round2(
+          list.filter((t) => daysBetween(t.day, today) <= 90).reduce((a, t) => a - t.amount, 0),
+        ),
+      };
+    })
+    .sort((a, b) => b.total - a.total);
+}
+
+export type PayMatch = { kind: 'source'; key: string } | { kind: 'cash' };
+export type PayRuleMatch = { match: PayMatch; accountId?: string; from: string };
+
+/** True when a deposit is one a pay rule imports. */
+export function matchesRule(t: BankTxn, rule: PayRuleMatch) {
+  if (t.pending || t.amount >= 0 || t.day < rule.from) return false;
+  if (rule.accountId && t.accountId !== rule.accountId) return false;
+  return rule.match.kind === 'cash'
+    ? isCashDeposit(t)
+    : !isCashDeposit(t) && sourceKey(t) === rule.match.key;
+}
+
+type TaxYear = keyof typeof tables;
+const taxYearFor = (year: number) => {
+  const years = Object.keys(tables).map(Number).sort();
+  return String(years.filter((y) => y <= year).at(-1) ?? years[0]) as TaxYear;
+};
+
+/**
+ * The pay before deductions behind a paycheque, from what reached the bank. It
+ * assumes the same paycheque all year at the given frequency, which is how
+ * payroll withholds tax.
+ */
+export function grossUp(
+  net: number,
+  paysPerYear: number,
+  province: Province,
+  employment: Employment = 'employee',
+  year = new Date().getFullYear(),
+) {
+  const annualNet = net * paysPerYear;
+  const taxYear = Number(taxYearFor(year));
+  const takeHome = (gross: number) => {
+    const income = new Map([[taxYear, gross]]);
+    const split =
+      employment === 'self' ? { self: income } : employment === 'noEi' ? { noEi: income } : {};
+    return estimateTaxes(income, split, province)?.netIncome ?? gross;
+  };
+  // Take-home rises with gross, so search for the gross that leaves this net.
+  let low = annualNet;
+  let high = annualNet * 2 + 10000;
+  for (let i = 0; i < 60 && high - low > 0.5; i++) {
+    const mid = (low + high) / 2;
+    if (takeHome(mid) < annualNet) low = mid;
+    else high = mid;
+  }
+  return round2(high / paysPerYear);
+}
+
+export type MemberTxn = { userId: string; firstName: string; txn: BankTxn };
+export type Transfer = {
+  from: string;
+  to: string;
+  amount: number;
+  day: string; // When it was sent
+  named: boolean; // A description names the other person
+  fromTxn: string;
+  toTxn: string;
+};
+
+/**
+ * Money one household member sent another: an outgoing transfer from one and
+ * an incoming transfer of the same amount to another within four days.
+ */
+export function matchTransfers(txns: MemberTxn[]): Transfer[] {
+  const out = txns.filter((m) => m.txn.amount > 0 && !m.txn.pending && isPersonTransfer(m.txn));
+  const inbound = txns.filter((m) => m.txn.amount < 0 && !m.txn.pending && isPersonTransfer(m.txn));
+  const used = new Set<string>();
+  const found: Transfer[] = [];
+  const names = (m: MemberTxn, other: MemberTxn) =>
+    !!other.firstName && m.txn.name.toLowerCase().includes(other.firstName.toLowerCase());
+  for (const o of [...out].sort((a, b) => a.txn.day.localeCompare(b.txn.day))) {
+    const candidates = inbound
+      .filter(
+        (i) =>
+          i.userId !== o.userId &&
+          !used.has(i.txn.id) &&
+          Math.round(-i.txn.amount * 100) === Math.round(o.txn.amount * 100) &&
+          Math.abs(daysBetween(o.txn.day, i.txn.day)) <= 4 &&
+          daysBetween(o.txn.day, i.txn.day) >= -1,
+      )
+      .map((i) => ({ i, named: names(o, i) || names(i, o) }))
+      // Prefer a description that names the other person, then the closest day.
+      .sort(
+        (a, b) =>
+          Number(b.named) - Number(a.named) ||
+          Math.abs(daysBetween(o.txn.day, a.i.txn.day)) -
+            Math.abs(daysBetween(o.txn.day, b.i.txn.day)),
+      );
+    const best = candidates[0];
+    if (!best) continue;
+    used.add(best.i.txn.id);
+    found.push({
+      from: o.userId,
+      to: best.i.userId,
+      amount: round2(o.txn.amount),
+      day: o.txn.day,
+      named: best.named,
+      fromTxn: o.txn.id,
+      toTxn: best.i.txn.id,
+    });
+  }
+  return found.sort((a, b) => b.day.localeCompare(a.day));
+}
+
+export type RegularTransfer = { from: string; to: string; amount: number; months: number };
+
+/** Transfers between the same two people for about the same amount in several months. */
+export function regularTransfers(transfers: Transfer[]): RegularTransfer[] {
+  const groups = new Map<string, Transfer[]>();
+  for (const t of transfers) {
+    const key = t.from + '>' + t.to;
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const found: RegularTransfer[] = [];
+  for (const list of groups.values()) {
+    const typical = median(list.map((t) => t.amount));
+    const close = list.filter((t) => Math.abs(t.amount - typical) <= typical * 0.05);
+    const months = new Set(close.map((t) => t.day.slice(0, 7))).size;
+    if (months >= 2)
+      found.push({ from: list[0].from, to: list[0].to, amount: round2(typical), months });
+  }
+  return found.sort((a, b) => b.amount - a.amount);
+}
+
+export type GoalInput = {
+  target: number;
+  saved: number; // In the goal now
+  startSaved: number; // In the goal when it was set
+  startDay: string;
+  targetDay?: string | null; // Reach the target by this day
+  monthly?: number | null; // Or save this much a month
+};
+
+export type GoalPlan = {
+  left: number;
+  progress: number; // 0 to 1
+  monthly: number; // What to save each month
+  monthsLeft: number | null;
+  finishDay: string | null; // When the target is reached at that pace
+  pace: number | null; // Saved per month since the goal was set
+  onTrack: boolean | null;
+  done: boolean;
+};
+
+const addMonths = (day: string, months: number) => {
+  const d = new Date(dayNumber(day) * DAY + months * MONTH_DAYS * DAY);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * What a savings goal needs: with a target date, the monthly amount that gets
+ * there in time; with a monthly amount, the day it gets there.
+ */
+export function goalPlan(goal: GoalInput, today: string): GoalPlan {
+  const left = round2(Math.max(0, goal.target - goal.saved));
+  const progress = goal.target > 0 ? Math.min(1, Math.max(0, goal.saved / goal.target)) : 0;
+  const elapsed = daysBetween(goal.startDay, today) / MONTH_DAYS;
+  // Too soon after setting a goal to judge the pace.
+  const pace = elapsed >= 0.5 ? round2((goal.saved - goal.startSaved) / elapsed) : null;
+  if (left === 0)
+    return {
+      left,
+      progress,
+      monthly: 0,
+      monthsLeft: 0,
+      finishDay: today,
+      pace,
+      onTrack: true,
+      done: true,
+    };
+  if (goal.targetDay) {
+    const monthsLeft = Math.max(0, daysBetween(today, goal.targetDay) / MONTH_DAYS);
+    // Past the date, the rest is due now.
+    const monthly = round2(monthsLeft < 1 ? left : left / monthsLeft);
+    return {
+      left,
+      progress,
+      monthly,
+      monthsLeft: Math.round(monthsLeft * 10) / 10,
+      finishDay: goal.targetDay,
+      pace,
+      onTrack: pace === null ? null : pace >= monthly * 0.95,
+      done: false,
+    };
+  }
+  const monthly = goal.monthly ?? 0;
+  if (monthly <= 0)
+    return {
+      left,
+      progress,
+      monthly: 0,
+      monthsLeft: null,
+      finishDay: null,
+      pace,
+      onTrack: null,
+      done: false,
+    };
+  const monthsLeft = left / monthly;
+  return {
+    left,
+    progress,
+    monthly: round2(monthly),
+    monthsLeft: Math.round(monthsLeft * 10) / 10,
+    finishDay: addMonths(today, monthsLeft),
+    pace,
+    onTrack: pace === null ? null : pace >= monthly * 0.95,
+    done: false,
+  };
+}
+
+export type FlowLine = { label: string; amount: number; txns: BankTxn[] };
+export type MonthFlow = {
+  moneyIn: number;
+  moneyOut: number;
+  net: number;
+  in: FlowLine[];
+  out: FlowLine[];
+  /** Moves between the person's own accounts, left out of both sides. */
+  moved: BankTxn[];
+};
+
+/**
+ * Money that came in and went out of a person's everyday accounts, for a
+ * "so far this month" summary. Pass transactions from chequing, savings and
+ * credit cards only. A transfer out of one of their accounts that lands in
+ * another of them within a few days, like paying the credit card or moving
+ * money to savings, isn't money in or out, so both halves are left out.
+ */
+export function monthFlow(txns: BankTxn[]): MonthFlow {
+  const cents = (n: number) => Math.round(n * 100);
+  const moved = new Set<string>();
+  const incoming = txns.filter((t) => t.amount < 0);
+  for (const o of [...txns].filter((t) => t.amount > 0).sort((a, b) => a.day.localeCompare(b.day))) {
+    const pair = incoming.find(
+      (i) =>
+        !moved.has(i.id) &&
+        i.accountId !== o.accountId &&
+        cents(-i.amount) === cents(o.amount) &&
+        Math.abs(daysBetween(o.day, i.day)) <= 4 &&
+        (isTransfer(o) || isTransfer(i)),
+    );
+    if (pair) {
+      moved.add(o.id);
+      moved.add(pair.id);
+    }
+  }
+  const inLabel = (t: BankTxn) =>
+    isPayDeposit(t)
+      ? 'Pay'
+      : isCashDeposit(t)
+        ? 'Cash deposits'
+        : t.detailed === 'INCOME_INTEREST_EARNED'
+          ? 'Interest'
+          : t.category === 'INCOME'
+            ? 'Other income'
+            : isPersonTransfer(t)
+              ? 'From other people'
+              : isTransfer(t)
+                ? 'Transfers in'
+                : budgetCategoryFor(t)
+                  ? 'Refunds and returns'
+                  : 'Other money in';
+  const outLabel = (t: BankTxn) =>
+    budgetCategoryFor(t) ??
+    (t.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT'
+      ? 'Credit card payments'
+      : isPersonTransfer(t)
+        ? 'Sent to other people'
+        : isTransfer(t)
+          ? 'Transfers out'
+          : 'Other spending');
+  const group = (list: BankTxn[], label: (t: BankTxn) => string, sign: number) => {
+    const lines = new Map<string, FlowLine>();
+    for (const t of list) {
+      const key = label(t);
+      const line = lines.get(key) ?? { label: key, amount: 0, txns: [] };
+      line.amount += sign * t.amount;
+      line.txns.push(t);
+      lines.set(key, line);
+    }
+    return [...lines.values()]
+      .map((l) => ({ ...l, amount: round2(l.amount), txns: l.txns.sort((a, b) => b.day.localeCompare(a.day)) }))
+      .sort((a, b) => b.amount - a.amount);
+  };
+  const counted = txns.filter((t) => !moved.has(t.id) && t.amount !== 0);
+  const inLines = group(counted.filter((t) => t.amount < 0), inLabel, -1);
+  const outLines = group(counted.filter((t) => t.amount > 0), outLabel, 1);
+  const moneyIn = round2(inLines.reduce((a, l) => a + l.amount, 0));
+  const moneyOut = round2(outLines.reduce((a, l) => a + l.amount, 0));
+  return {
+    moneyIn,
+    moneyOut,
+    net: round2(moneyIn - moneyOut),
+    in: inLines,
+    out: outLines,
+    moved: txns.filter((t) => moved.has(t.id)),
+  };
+}
+
+/** A budget line to compare spending against. */
+export type PlanLine = { id: string; name: string; group?: string | null };
+
+// Other names people give the budget categories the bank uses.
+const SYNONYMS: Record<string, string[]> = {
+  Groceries: ['grocery', 'groceries', 'food', 'supermarket'],
+  'Eating out': ['eating', 'restaurant', 'restaurants', 'dining', 'takeout', 'coffee', 'food', 'fast food'],
+  Transportation: ['gas', 'fuel', 'transit', 'car', 'parking', 'transport', 'rideshare', 'bus'],
+  Entertainment: ['streaming', 'subscriptions', 'subscription', 'fun', 'movies', 'games', 'music', 'hobbies'],
+  Shopping: ['clothes', 'clothing', 'household', 'stuff', 'personal'],
+  Health: ['medical', 'pharmacy', 'dental', 'fitness', 'gym', 'wellness'],
+  'Personal care': ['personal', 'haircut', 'beauty', 'grooming'],
+  Utilities: ['hydro', 'electric', 'electricity', 'water', 'power', 'heat', 'bills'],
+  'Internet and phone': ['internet', 'phone', 'mobile', 'cell', 'wireless', 'bills'],
+  Rent: ['rent', 'housing'],
+  Mortgage: ['mortgage', 'housing'],
+  'Car payment': ['car', 'auto', 'vehicle'],
+  'Loan payments': ['loan', 'loans', 'debt'],
+  Travel: ['travel', 'vacation', 'trips', 'holiday'],
+  Home: ['home', 'house', 'household', 'repairs'],
+  Insurance: ['insurance'],
+  Services: ['services'],
+  Donations: ['donations', 'charity', 'giving'],
+  'Bank fees': ['fees', 'bank'],
+  'Government and fees': ['fees', 'government', 'taxes'],
+};
+
+const words = (text: string) => ` ${nameKey(text).replace(/[^a-z0-9]+/g, ' ').trim()} `;
+const hasWord = (text: string, word: string) => word.trim().length > 2 && text.includes(` ${word.trim()} `);
+
+export type SpendingMatch = {
+  /** Spending by budget line id. Refunds count against it. */
+  byLine: Map<string, BankTxn[]>;
+  /** Spending that fits a group but no line in it, by group name. */
+  byGroup: Map<string, BankTxn[]>;
+  /** Spending on household lines by id, and transfers to members as 'sent'. */
+  household: Map<string, BankTxn[]>;
+  /** Spending no line covers, by the bank's category. */
+  unplanned: FlowLine[];
+};
+
+/**
+ * Sorts a month's spending into budget lines: first what the person logged
+ * from the bank, then by payee name (a line called "Netflix"), then by the
+ * bank's category (a line called "Groceries" or "Other groceries"), then by
+ * similar names ("Food" for groceries), then by group. Money sent to other
+ * people only counts when it matches a transfer to a household member.
+ */
+export function matchSpending(
+  flow: MonthFlow,
+  lines: PlanLine[],
+  logged: ReadonlyMap<string, string>,
+  shared: PlanLine[] = [],
+  memberPayments: { day: string; amount: number }[] = [],
+): SpendingMatch {
+  const byLine = new Map<string, BankTxn[]>();
+  const byGroup = new Map<string, BankTxn[]>();
+  const household = new Map<string, BankTxn[]>();
+  const unplanned = new Map<string, FlowLine>();
+  const mine = new Set(lines.map((l) => l.id));
+  const ours = new Set(shared.map((l) => l.id));
+  const all = [...lines.map((l) => ({ ...l, shared: false })), ...shared.map((l) => ({ ...l, shared: true }))];
+  const add = <K>(map: Map<K, BankTxn[]>, key: K, t: BankTxn) => map.set(key, [...(map.get(key) ?? []), t]);
+  const put = (line: { id: string; shared: boolean }, t: BankTxn) =>
+    add(line.shared ? household : byLine, line.id, t);
+  const payments = memberPayments.map((p) => ({ ...p, used: false }));
+
+  const candidates: { t: BankTxn; label: string }[] = [];
+  for (const line of flow.out)
+    if (line.label !== 'Credit card payments' && line.label !== 'Transfers out')
+      for (const t of line.txns) candidates.push({ t, label: line.label });
+  for (const line of flow.in)
+    if (line.label === 'Refunds and returns')
+      for (const t of line.txns) candidates.push({ t, label: budgetCategoryFor(t) ?? 'Other spending' });
+
+  for (const { t, label } of candidates) {
+    const chosen = logged.get(t.id);
+    if (chosen && mine.has(chosen)) {
+      add(byLine, chosen, t);
+      continue;
+    }
+    if (chosen && ours.has(chosen)) {
+      add(household, chosen, t);
+      continue;
+    }
+    const payee = words(sourceName(t));
+    const byName = all.find((l) => {
+      const k = words(l.name);
+      return hasWord(payee, k) || hasWord(k, payee);
+    });
+    if (byName) {
+      put(byName, t);
+      continue;
+    }
+    const sent = label === 'Sent to other people';
+    if (sent) {
+      const cents = Math.round(t.amount * 100);
+      const paid = payments.find(
+        (p) => !p.used && Math.round(p.amount * 100) === cents && Math.abs(daysBetween(p.day, t.day)) <= 2,
+      );
+      if (paid) {
+        paid.used = true;
+        add(household, 'sent', t);
+        continue;
+      }
+    }
+    const category = sent ? null : budgetCategoryFor(t);
+    if (category) {
+      const k = nameKey(category);
+      const exact = all.find((l) => nameKey(l.name) === k || nameKey(l.name) === 'other ' + k);
+      if (exact) {
+        put(exact, t);
+        continue;
+      }
+      const similar = (SYNONYMS[category] ?? []).map((w) => ` ${w} `);
+      const like = all.find((l) => similar.some((w) => words(l.name).includes(w)));
+      if (like) {
+        put(like, t);
+        continue;
+      }
+      const group = lines.find(
+        (l) => l.group && (nameKey(l.group) === k || similar.some((w) => words(l.group!).includes(w))),
+      );
+      if (group?.group) {
+        add(byGroup, group.group, t);
+        continue;
+      }
+    }
+    const line = unplanned.get(label) ?? { label, amount: 0, txns: [] };
+    line.amount = round2(line.amount + t.amount);
+    line.txns.push(t);
+    unplanned.set(label, line);
+  }
+  return {
+    byLine,
+    byGroup,
+    household,
+    unplanned: [...unplanned.values()].filter((l) => l.amount > 0).sort((a, b) => b.amount - a.amount),
+  };
+}

@@ -1,7 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { useMutation } from 'convex/react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
+import type { Id } from '@backend/_generated/dataModel';
 import { cleanCustom, sharedDuplicates } from '@timework/core/budget';
+import { accountLabel } from '../bank-data';
 import {
   newId,
   shareItems,
@@ -25,7 +27,7 @@ export type Draft = { income: Income; categories: Row[] };
 
 const listNames = (names: string[]) =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-const toRows = (categories: Category[]) =>
+export const toRows = (categories: Category[]) =>
   categories.map(({ amount, ...c }) => ({ ...c, text: String(amount) }));
 const readAmount = (text: string) => {
   const amount = parseMoney(text);
@@ -47,8 +49,20 @@ export function Plan({
   openHousehold: () => void;
 }) {
   const save = useMutation(api.budgets.save);
+  // Accounts a personal saving line can go into: anything but a card or loan.
+  const bankAccounts = useQuery(api.bank.accounts, scope === 'me' ? {} : 'skip');
+  const savers = (bankAccounts ?? []).filter((a) => a.type !== 'credit' && a.type !== 'loan');
   const [editingIncome, setEditingIncome] = useState(false);
   const [splitting, setSplitting] = useState<string | null>(null);
+  // Lines on their way to the household: one, or a whole group.
+  const [moving, setMoving] = useState<{ ids: string[]; group?: string } | null>(null);
+  const [openBundles, setOpenBundles] = useState<Set<string>>(new Set());
+  // The group being made or changed, and the line it was started from.
+  const [grouping, setGrouping] = useState<{
+    name: string;
+    kind: Category['kind'];
+    start?: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -95,6 +109,7 @@ export function Plan({
   const repeatNames = rows.filter((r) => repeats.has(r.id)).map((r) => r.name.trim());
   const invalid = rows.some((c) => !c.name.trim() || c.amount === null) || repeats.size > 0;
   const splittingRow = rows.find((r) => r.id === splitting);
+  const movingRows = moving ? rows.filter((r) => moving.ids.includes(r.id)) : [];
 
   function change(value?: Draft) {
     setSaved(false);
@@ -118,11 +133,13 @@ export function Plan({
     const ids = members.map((m) => m.person.userId as string);
     const budget: BudgetDoc = {
       income: isHousehold ? { source: 'tracked' } : income,
-      categories: rows.map(({ id, name, kind, amount, split }) => ({
+      categories: rows.map(({ id, name, kind, amount, split, group, account }) => ({
         id,
         name: name.trim(),
         kind,
         amount: amount!,
+        ...(group?.trim() ? { group: group.trim() } : {}),
+        ...(!isHousehold && kind === 'saving' && account ? { account } : {}),
         // Drop anyone who left the household since the split was set.
         ...(isHousehold && split
           ? { split: split.mode === 'custom' ? cleanCustom(split.shares, ids) : split }
@@ -140,6 +157,106 @@ export function Plan({
     } finally {
       setBusy(false);
     }
+  }
+
+  // A line can sit in a group, like Netflix and Spotify in Streaming. A group
+  // shows its total and opens to show its lines.
+  const needsAttention = (c: (typeof rows)[number]) =>
+    !c.name.trim() || c.amount === null || repeats.has(c.id);
+  function planRow(c: (typeof rows)[number]) {
+    const share = net && c.amount ? c.amount / net : 0;
+    const edit = (patch: Partial<Row>) =>
+      replace(
+        categories.map((row) => (row.id === c.id ? { ...row, ...patch } : row)),
+      );
+    return (
+      <div className="plan-row" key={c.id}>
+        <input
+          className="plan-name"
+          aria-label="Category name"
+          maxLength={40}
+          placeholder={isHousehold ? 'Shared cost' : 'Category name'}
+          autoFocus={!c.name && !c.text}
+          value={c.name}
+          onChange={(e) => edit({ name: e.target.value })}
+          aria-invalid={!c.name.trim() || repeats.has(c.id)}
+        />
+        {isHousehold ? (
+          <button
+            type="button"
+            className="split-button"
+            disabled={members.length < 2}
+            title={splitDescription(c.split, members)}
+            aria-label={`Split for ${c.name || 'this cost'}: ${splitDescription(c.split, members)}. Change split`}
+            onClick={() => setSplitting(c.id)}
+          >
+            {splitLabel(c.split, members)}
+          </button>
+        ) : (
+          <div className="plan-share num" title="Share of take-home pay">
+            <span className="sr-only">Share of take-home pay </span>
+            <span className="plan-track" aria-hidden="true">
+              <i style={{ width: percent(Math.min(1, share)) }} />
+            </span>
+            {net ? percent(share, 0) : '—'}
+          </div>
+        )}
+        <label className="plan-amount">
+          <span aria-hidden="true">$</span>
+          <input
+            inputMode="decimal"
+            aria-label={`Monthly amount for ${c.name || 'category'}`}
+            placeholder="0.00"
+            value={c.text}
+            aria-invalid={c.amount === null}
+            onChange={(e) => edit({ text: e.target.value.replace(/\$/g, '') })}
+          />
+        </label>
+        <RowActions
+          name={c.name}
+          kind={c.kind}
+          groups={groups}
+          move={(kind) => edit({ kind })}
+          remove={() => replace(categories.filter((row) => row.id !== c.id))}
+          toHousehold={
+            !isHousehold && shared ? () => setMoving({ ids: [c.id] }) : undefined
+          }
+          inGroup={!!c.group?.trim()}
+          group={() =>
+            setGrouping({ name: c.group?.trim() ?? '', kind: c.kind, start: c.id })
+          }
+          ungroup={() => edit({ group: undefined })}
+        />
+        {!isHousehold && c.kind === 'saving' && savers.length > 0 && (
+          <label className="plan-row-account small">
+            <Icon name="bank" size={14} />
+            <span className="muted">Put it in</span>
+            <select
+              value={savers.some((a) => a.id === c.account) ? c.account : ''}
+              aria-label={`Account for ${c.name || 'this saving'}`}
+              onChange={(e) =>
+                edit({ account: (e.target.value || undefined) as Id<'bankAccounts'> | undefined })
+              }
+            >
+              <option value="">No particular account</option>
+              {savers.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {accountLabel(a)} · {a.bank}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {repeats.has(c.id) && (
+          <span className="plan-row-error error small">
+            Already a household cost. Your part is in Household share.
+          </span>
+        )}
+        {isHousehold && (
+          <PartsLine parts={parts.get(c.id) ?? new Map()} members={members} />
+        )}
+      </div>
+    );
   }
 
   const start = isHousehold ? (
@@ -238,75 +355,42 @@ export function Plan({
                     </h2>
                     <b className="num">{moneyExact(totals[kind])}</b>
                   </div>
-                  {rows
-                    .filter((c) => c.kind === kind)
-                    .map((c) => {
-                      const share = net && c.amount ? c.amount / net : 0;
-                      const edit = (patch: Partial<Row>) =>
-                        replace(
-                          categories.map((row) => (row.id === c.id ? { ...row, ...patch } : row)),
-                        );
-                      return (
-                        <div className="plan-row" key={c.id}>
-                          <input
-                            className="plan-name"
-                            aria-label="Category name"
-                            maxLength={40}
-                            placeholder={isHousehold ? 'Shared cost' : 'Category name'}
-                            autoFocus={!c.name && !c.text}
-                            value={c.name}
-                            onChange={(e) => edit({ name: e.target.value })}
-                            aria-invalid={!c.name.trim() || repeats.has(c.id)}
-                          />
-                          {isHousehold ? (
-                            <button
-                              type="button"
-                              className="split-button"
-                              disabled={members.length < 2}
-                              title={splitDescription(c.split, members)}
-                              aria-label={`Split for ${c.name || 'this cost'}: ${splitDescription(c.split, members)}. Change split`}
-                              onClick={() => setSplitting(c.id)}
-                            >
-                              {splitLabel(c.split, members)}
-                            </button>
-                          ) : (
-                            <div className="plan-share num" title="Share of take-home pay">
-                              <span className="sr-only">Share of take-home pay </span>
-                              <span className="plan-track" aria-hidden="true">
-                                <i style={{ width: percent(Math.min(1, share)) }} />
-                              </span>
-                              {net ? percent(share, 0) : '—'}
-                            </div>
-                          )}
-                          <label className="plan-amount">
-                            <span aria-hidden="true">$</span>
-                            <input
-                              inputMode="decimal"
-                              aria-label={`Monthly amount for ${c.name || 'category'}`}
-                              placeholder="0.00"
-                              value={c.text}
-                              aria-invalid={c.amount === null}
-                              onChange={(e) => edit({ text: e.target.value.replace(/\$/g, '') })}
-                            />
-                          </label>
-                          <RowActions
-                            name={c.name}
-                            kind={kind}
-                            groups={groups}
-                            move={(kind) => edit({ kind })}
-                            remove={() => replace(categories.filter((row) => row.id !== c.id))}
-                          />
-                          {repeats.has(c.id) && (
-                            <span className="plan-row-error error small">
-                              Already a household cost. Your part is in Household share.
-                            </span>
-                          )}
-                          {isHousehold && (
-                            <PartsLine parts={parts.get(c.id) ?? new Map()} members={members} />
-                          )}
-                        </div>
-                      );
-                    })}
+                  {bundle(rows.filter((c) => c.kind === kind)).map((entry) =>
+                    'row' in entry ? (
+                      planRow(entry.row)
+                    ) : (
+                      <PlanBundle
+                        key={'g:' + entry.name}
+                        name={entry.name}
+                        rows={entry.rows}
+                        net={isHousehold ? 0 : net}
+                        open={openBundles.has(entry.name) || entry.rows.some(needsAttention)}
+                        toggle={() => {
+                          const next = new Set(openBundles);
+                          if (!next.delete(entry.name)) next.add(entry.name);
+                          setOpenBundles(next);
+                        }}
+                        edit={() => setGrouping({ name: entry.name, kind })}
+                        toHousehold={
+                          !isHousehold && shared
+                            ? () =>
+                                setMoving({ ids: entry.rows.map((r) => r.id), group: entry.name })
+                            : undefined
+                        }
+                        ungroup={() =>
+                          replace(
+                            categories.map((row) =>
+                              entry.rows.some((r) => r.id === row.id)
+                                ? { ...row, group: undefined }
+                                : row,
+                            ),
+                          )
+                        }
+                      >
+                        {entry.rows.map(planRow)}
+                      </PlanBundle>
+                    ),
+                  )}
                   {rows.length < 40 ? (
                     <button
                       className="button quiet small plan-add"
@@ -443,6 +527,50 @@ export function Plan({
           apply={(next) => {
             change({ income: next, categories });
             setEditingIncome(false);
+          }}
+        />
+      )}
+      {grouping && (
+        <GroupDialog
+          name={grouping.name}
+          start={grouping.start}
+          rows={rows.filter((r) => r.kind === grouping.kind)}
+          others={[
+            ...new Set(
+              rows
+                .filter((r) => r.kind === grouping.kind)
+                .map((r) => r.group?.trim() ?? '')
+                .filter((g) => g && g !== grouping.name),
+            ),
+          ]}
+          onClose={() => setGrouping(null)}
+          apply={(name, ids) => {
+            replace(
+              categories.map((row) =>
+                ids.has(row.id)
+                  ? { ...row, group: name }
+                  : row.kind === grouping.kind &&
+                      grouping.name &&
+                      row.group?.trim() === grouping.name
+                    ? { ...row, group: undefined }
+                    : row,
+              ),
+            );
+            setOpenBundles(new Set([...openBundles, name]));
+            setGrouping(null);
+          }}
+        />
+      )}
+      {moving && movingRows.length > 0 && (
+        <MoveToHousehold
+          rows={movingRows}
+          group={moving.group}
+          repeats={repeats}
+          onClose={() => setMoving(null)}
+          onMoved={() => {
+            setMoving(null);
+            // The saved budget updates on its own; an open draft drops the rows too.
+            if (draft) replace(categories.filter((row) => !moving.ids.includes(row.id)));
           }}
         />
       )}
@@ -610,12 +738,21 @@ function RowActions({
   groups,
   move,
   remove,
+  toHousehold,
+  inGroup,
+  group,
+  ungroup,
 }: {
   name: string;
   kind: Category['kind'];
   groups: Record<Category['kind'], string>;
   move: (kind: Category['kind']) => void;
   remove: () => void;
+  /** For a personal line when the person is in a household. */
+  toHousehold?: () => void;
+  inGroup: boolean;
+  group: () => void;
+  ungroup: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -651,12 +788,375 @@ function RowActions({
           <button type="button" onClick={() => move(target)}>
             Move to {groups[target].toLowerCase()}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              group();
+            }}
+          >
+            {inGroup ? 'Change group…' : 'Add to a group…'}
+          </button>
+          {inGroup && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                ungroup();
+              }}
+            >
+              Take out of group
+            </button>
+          )}
+          {toHousehold && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                toHousehold();
+              }}
+            >
+              Move to household
+            </button>
+          )}
           <button type="button" className="error" onClick={remove}>
             Remove category
           </button>
         </div>
       )}
     </div>
+  );
+}
+
+type Bundled<T> = { row: T } | { name: string; rows: T[] };
+
+/** Lines in order, with each group's lines gathered where its first line is. */
+export function bundle<T extends { group?: string }>(rows: T[]): Bundled<T>[] {
+  const out: Bundled<T>[] = [];
+  const named = new Map<string, { name: string; rows: T[] }>();
+  for (const row of rows) {
+    const name = row.group?.trim();
+    if (!name) {
+      out.push({ row });
+      continue;
+    }
+    let entry = named.get(name);
+    if (!entry) {
+      entry = { name, rows: [] };
+      named.set(name, entry);
+      out.push(entry);
+    }
+    entry.rows.push(row);
+  }
+  return out;
+}
+
+function PlanBundle({
+  name,
+  rows,
+  net,
+  open,
+  toggle,
+  edit,
+  ungroup,
+  toHousehold,
+  children,
+}: {
+  name: string;
+  rows: { amount: number | null }[];
+  /** Take-home pay, for a personal budget's share column. 0 hides it. */
+  net: number;
+  open: boolean;
+  toggle: () => void;
+  edit: () => void;
+  ungroup: () => void;
+  /** Moves the whole group to the household budget. */
+  toHousehold?: () => void;
+  children: ReactNode;
+}) {
+  const total = rows.reduce((a, r) => a + (r.amount ?? 0), 0);
+  const share = net ? total / net : 0;
+  const [menu, setMenu] = useState(false);
+  return (
+    <div className={'plan-bundle' + (open ? ' open' : '')}>
+      <div className="plan-row plan-bundle-row">
+        <button type="button" className="plan-bundle-toggle" aria-expanded={open} onClick={toggle}>
+          <Icon name={open ? 'down' : 'right'} size={16} />
+          <b>{name}</b>
+          <span className="muted small">
+            {rows.length} item{rows.length === 1 ? '' : 's'}
+          </span>
+        </button>
+        {net ? (
+          <div className="plan-share num" title="Share of take-home pay">
+            <span className="sr-only">Share of take-home pay </span>
+            <span className="plan-track" aria-hidden="true">
+              <i style={{ width: percent(Math.min(1, share)) }} />
+            </span>
+            {percent(share, 0)}
+          </div>
+        ) : (
+          <span />
+        )}
+        <b className="plan-bundle-total num">{moneyExact(total)}</b>
+        <div
+          className="plan-options"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false);
+          }}
+        >
+          <button
+            type="button"
+            aria-label={`Options for the ${name} group`}
+            className="icon-button"
+            aria-expanded={menu}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              setMenu(!menu);
+            }}
+          >
+            <Icon name="more" />
+          </button>
+          {menu && (
+            <div className="plan-menu" onMouseDown={(e) => e.preventDefault()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenu(false);
+                  edit();
+                }}
+              >
+                Rename or change items…
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenu(false);
+                  ungroup();
+                }}
+              >
+                Ungroup
+              </button>
+              {toHousehold && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenu(false);
+                    toHousehold();
+                  }}
+                >
+                  Move group to household
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      {open && <div className="plan-bundle-items">{children}</div>}
+    </div>
+  );
+}
+
+/** Puts lines in a group, or renames a group and changes what's in it. */
+function GroupDialog({
+  name: initial,
+  start,
+  rows,
+  others,
+  onClose,
+  apply,
+}: {
+  name: string;
+  /** The line the group was started from, ticked to begin with. */
+  start?: string;
+  rows: (Row & { amount: number | null })[];
+  /** Other groups in this part of the budget, to pick from. */
+  others: string[];
+  onClose: () => void;
+  apply: (name: string, ids: Set<string>) => void;
+}) {
+  const [name, setName] = useState(initial);
+  const [ids, setIds] = useState(
+    () =>
+      new Set(
+        rows
+          .filter((r) => r.id === start || (initial && r.group?.trim() === initial))
+          .map((r) => r.id),
+      ),
+  );
+  const clean = name.trim();
+  // Picking another group takes in its lines too, so it isn't split in two.
+  function pick(other: string) {
+    setName(other);
+    setIds(new Set([...ids, ...rows.filter((r) => r.group?.trim() === other).map((r) => r.id)]));
+  }
+  return (
+    <Dialog title={initial ? `Change the ${initial} group` : 'Add to a group'} onClose={onClose}>
+      <form
+        className="dialog-body"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (clean && ids.size) apply(clean, ids);
+        }}
+      >
+        <label className="field">
+          Group name
+          <input
+            value={name}
+            maxLength={40}
+            placeholder="e.g. Streaming"
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
+        </label>
+        {!initial && others.length > 0 && (
+          <div className="row group-picks">
+            <span className="muted small">Or add to</span>
+            {others.map((g) => (
+              <button key={g} type="button" className="button quiet small" onClick={() => pick(g)}>
+                {g}
+              </button>
+            ))}
+          </div>
+        )}
+        <fieldset className="choices">
+          <legend>What’s in it</legend>
+          <div className="list compact">
+            {rows.map((r) => (
+              <label key={r.id} className="bank-pick">
+                <input
+                  type="checkbox"
+                  checked={ids.has(r.id)}
+                  onChange={(e) => {
+                    const next = new Set(ids);
+                    if (e.target.checked) next.add(r.id);
+                    else next.delete(r.id);
+                    setIds(next);
+                  }}
+                />
+                <span className="grow">
+                  {r.name.trim() || 'Unnamed line'}
+                  {r.group?.trim() && r.group.trim() !== clean && (
+                    <span className="muted small"> · now in {r.group.trim()}</span>
+                  )}
+                </span>
+                <span className="num">{r.amount !== null ? moneyExact(r.amount) : '—'}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p className="muted small">
+          A group shows its total in your plan and spending log, and opens to show what’s in it.
+          Each line keeps its own amount{rows.some((r) => r.split) ? ' and split' : ''}.
+        </p>
+        <div className="dialog-actions">
+          <span className="grow" />
+          <button type="button" className="button quiet" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="button" disabled={!clean || !ids.size}>
+            {initial ? 'Save group' : 'Group'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function MoveToHousehold({
+  rows,
+  group,
+  repeats,
+  onClose,
+  onMoved,
+}: {
+  rows: (Row & { amount: number | null })[];
+  /** Set when moving a whole group; it keeps its name in the household. */
+  group?: string;
+  repeats: Set<string>;
+  onClose: () => void;
+  onMoved: () => void;
+}) {
+  const moveLines = useMutation(api.budgets.moveToHousehold);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const title = group ?? (rows[0].name.trim() || 'this line');
+  const unnamed = rows.find((r) => !r.name.trim());
+  const invalid = rows.find((r) => r.amount === null);
+  const repeat = rows.find((r) => repeats.has(r.id));
+  const problem = unnamed
+    ? 'Give every line a name first.'
+    : invalid
+      ? `Enter a valid monthly amount for ${invalid.name.trim()} first.`
+      : repeat
+        ? `The household already has ${repeat.name.trim()}. Remove it from your own budget instead.`
+        : '';
+  const total = rows.reduce((a, r) => a + (r.amount ?? 0), 0);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (problem) return;
+    setBusy(true);
+    setError('');
+    try {
+      await moveLines({
+        lines: rows.map((r) => ({ id: r.id, name: r.name.trim(), amount: r.amount!, kind: r.kind })),
+        ...(group ? { group } : {}),
+      });
+      onMoved();
+    } catch (err) {
+      setError(reason(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title={`Move ${title} to the household?`} onClose={onClose}>
+      <form className="dialog-body" onSubmit={submit}>
+        {problem ? (
+          <p className="error small">{problem}</p>
+        ) : group ? (
+          <>
+            <p>
+              The <b>{group}</b> group, {money(total)} a month, moves to the household with its{' '}
+              {rows.length} line{rows.length === 1 ? '' : 's'}: {rows.map((r) => r.name.trim()).join(', ')}.
+              Each is split equally to start, and your part shows in your household share.
+            </p>
+            <p className="muted small">
+              Everyone in the household can see and edit them, and change their splits in the
+              household budget. Spending you already logged under them stays in your own log.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              <b>{title}</b>, {money(total)} a month, becomes a shared{' '}
+              {rows[0].kind === 'saving' ? 'savings goal' : 'cost'}, split equally to start. Your
+              part of it then shows in your household share.
+            </p>
+            <p className="muted small">
+              Everyone in the household can see and edit it, and change its split in the household
+              budget. Spending you already logged under it stays in your own log.
+            </p>
+          </>
+        )}
+        {error && (
+          <p className="error small" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <span className="grow" />
+          <button type="button" className="button quiet" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="button" disabled={busy || !!problem}>
+            {busy ? 'Moving…' : 'Move to household'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

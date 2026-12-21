@@ -9,6 +9,7 @@ import { SegmentedBar } from '../charts';
 import { Empty, PageHead, Select, Stat, Tabs } from '../ui';
 import { scoped, useViewer } from '../viewer';
 import { taxOn, taxYears, yearElapsed } from '../analysis';
+import { HouseholdFiling } from '../household-tax';
 
 type Estimate = NonNullable<ReturnType<typeof estimateTaxes>>;
 
@@ -186,6 +187,13 @@ export function Taxes() {
             <Stat label="Take-home" value={money(totals.netIncome)} />
             <Stat label="Effective rate" value={percent(totals.effectiveRate)} />
           </div>
+          {each.some((e) => e.takeHome > 0) && (
+            <p className="note-box">
+              {money(each.reduce((a, e) => a + e.takeHome, 0))} of this income is take-home pay from
+              workplaces set to record pay after tax. It’s counted as income, but tax isn’t
+              estimated on it again, so the estimate here only covers your other pay.
+            </p>
+          )}
 
           <section className="panel">
             <div className="panel-head">
@@ -290,6 +298,7 @@ export function Taxes() {
               tips from CPP and EI.
             </p>
           )}
+          <HouseholdFiling year={year} />
           <p className="muted small">
             For planning only. Family benefits, personal deductions and some provincial credits and
             premiums are excluded.

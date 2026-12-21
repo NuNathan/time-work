@@ -29,6 +29,7 @@ import {
 import { archiveChanges } from '../records';
 import { TimerList } from '../timers';
 import { Empty, Icon, PageHead, Stat } from '../ui';
+import { countsAsPay } from '@timework/core/pay-source';
 import { usePerson, useViewer } from '../viewer';
 
 // Workplaces: every job, its settings, and all the work logged there. Your own
@@ -130,7 +131,13 @@ function List({
                   </a>
                   {running.has(w.id) && <span className="pill live-pill">Clocked in</span>}
                 </td>
-                <td>{employmentLabel(w)}</td>
+                <td>
+                  {employmentLabel(w)}
+                  {w.takeHome && <span className="muted small block">Take-home pay</span>}
+                  {w.payFrom === 'bank' && (
+                    <span className="muted small block">Pay from bank deposits</span>
+                  )}
+                </td>
                 <td className="r">{w.hourlyRate == null ? '—' : moneyExact(w.hourlyRate)}</td>
                 <td className="r">{money(thisYear.get(w.id)?.earnings ?? 0)}</td>
                 <td className="r">
@@ -350,7 +357,9 @@ function Detail({
           {running && <span className="pill live-pill">Clocked in</span>}
         </div>
         <p className="muted">
-          {employment.label} · {rateText(w.hourlyRate)}
+          {employment.label}
+          {w.takeHome && ' · take-home pay'}
+          {w.payFrom === 'bank' && ' · pay from bank deposits'} · {rateText(w.hourlyRate)}
           {w.weeklyHours ? ` · ${w.weeklyHours} hours a week` : ''}
           {!person.isMe && ` · ${person.name}’s workplace`}
         </p>
@@ -472,7 +481,17 @@ function Detail({
                           <span className="work-hours num muted">
                             {item.hours ? hours(item.hours) : ''}
                           </span>
-                          <span className="work-amount num">{moneyExact(item.amount)}</span>
+                          {(item.extra ? countsAsPay(w, item.extra) : countsAsPay(w)) ? (
+                            <span className="work-amount num">{moneyExact(item.amount)}</span>
+                          ) : (
+                            <span
+                              className="work-amount num not-counted"
+                              title="Not counted: this workplace’s pay comes from bank deposits"
+                            >
+                              {moneyExact(item.amount)}
+                              <span className="muted small block">not counted</span>
+                            </span>
+                          )}
                           <span className="work-action">
                             {item.task && (
                               <a
@@ -542,6 +561,26 @@ function Detail({
             <dd>
               {employment.label}
               <span className="muted small block">{employment.note}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Pay counted from</dt>
+            <dd>
+              {w.payFrom === 'bank' ? 'Bank deposits only' : 'The work you log'}
+              <span className="muted small block">
+                {w.payFrom === 'bank'
+                  ? 'Hours and entries you log are a record. Only deposits matched in Banking, Pay count as income.'
+                  : 'Hours, shifts, tips and other pay you log count as income.'}
+              </span>
+            </dd>
+            <dt>Pay you record</dt>
+            <dd>
+              {w.takeHome ? 'Take-home, after tax' : 'Before tax'}
+              <span className="muted small block">
+                {w.takeHome
+                  ? 'Already taxed, so it isn’t in the tax estimate.'
+                  : 'Timework estimates the tax on it.'}
+              </span>
             </dd>
           </div>
           <div>

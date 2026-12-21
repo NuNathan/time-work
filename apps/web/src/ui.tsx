@@ -89,6 +89,7 @@ const paths = {
   ),
   left: <polyline points="15 18 9 12 15 6" />,
   right: <polyline points="9 18 15 12 9 6" />,
+  down: <polyline points="6 9 12 15 18 9" />,
   more: (
     <g fill="currentColor" stroke="none">
       <circle cx="5" cy="12" r="1.8" />
@@ -108,6 +109,56 @@ const paths = {
     </>
   ),
   edit: <path d="M15 5l4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15Z" />,
+  bank: (
+    <>
+      <path d="M3 10h18L12 4Z" />
+      <line x1="5" y1="10" x2="5" y2="18" />
+      <line x1="10" y1="10" x2="10" y2="18" />
+      <line x1="14" y1="10" x2="14" y2="18" />
+      <line x1="19" y1="10" x2="19" y2="18" />
+      <line x1="3" y1="21" x2="21" y2="21" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+      <polyline points="21 3 21 8 16 8" />
+      <polyline points="3 21 3 16 8 16" />
+    </>
+  ),
+  check: <polyline points="20 6 9 17 4 12" />,
+  card: (
+    <>
+      <rect x="2.5" y="5" width="19" height="14" rx="2" />
+      <line x1="2.5" y1="10" x2="21.5" y2="10" />
+      <line x1="6" y1="15" x2="10" y2="15" />
+    </>
+  ),
+  loan: (
+    <>
+      <path d="M6 3h9l4 4v14H6Z" />
+      <path d="M15 3v4h4" />
+      <line x1="9" y1="12" x2="16" y2="12" />
+      <line x1="9" y1="16" x2="14" y2="16" />
+    </>
+  ),
+  trend: (
+    <>
+      <polyline points="3 17 9 11 13 15 21 7" />
+      <polyline points="15 7 21 7 21 13" />
+    </>
+  ),
+  retire: (
+    <>
+      <path d="M4 18h16" />
+      <path d="M7 18a5 5 0 0 1 10 0" />
+      <line x1="12" y1="6" x2="12" y2="9" />
+      <line x1="5.5" y1="10.5" x2="7.5" y2="12" />
+      <line x1="18.5" y1="10.5" x2="16.5" y2="12" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+    </>
+  ),
   plus: (
     <>
       <line x1="12" y1="5" x2="12" y2="19" />

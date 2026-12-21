@@ -108,23 +108,41 @@ test('balances compare what each person paid with their part', () => {
     pair,
   );
   assert.deepEqual(list, [
-    { userId: 'sam', paid: 2000, owed: 1200 + 150 + 50, balance: 600 },
-    { userId: 'alex', paid: 400, owed: 800 + 150 + 50, balance: -600 },
+    { userId: 'sam', paid: 2000, owed: 1200 + 150 + 50, sent: 0, balance: 600 },
+    { userId: 'alex', paid: 400, owed: 800 + 150 + 50, sent: 0, balance: -600 },
   ]);
   assert.deepEqual(settleUp(list), [{ from: 'alex', to: 'sam', amount: 600 }]);
 });
 
+test('a transfer between members settles part of what is owed', () => {
+  const list = balances(
+    [{ categoryId: 'rent', amount: 2000, paidBy: 'sam' }],
+    new Map(),
+    pair,
+    {},
+    [
+      { from: 'alex', to: 'sam', amount: 900 },
+      { from: 'alex', to: 'someone who left', amount: 50 },
+    ],
+  );
+  assert.deepEqual(list, [
+    { userId: 'sam', paid: 2000, owed: 1000, sent: -900, balance: 100 },
+    { userId: 'alex', paid: 0, owed: 1000, sent: 900, balance: -100 },
+  ]);
+  assert.deepEqual(settleUp(list), [{ from: 'alex', to: 'sam', amount: 100 }]);
+});
+
 test('settling up with three people uses few payments', () => {
   const payments = settleUp([
-    { userId: 'a', paid: 0, owed: 0, balance: 90 },
-    { userId: 'b', paid: 0, owed: 0, balance: -60 },
-    { userId: 'c', paid: 0, owed: 0, balance: -30 },
+    { userId: 'a', paid: 0, owed: 0, sent: 0, balance: 90 },
+    { userId: 'b', paid: 0, owed: 0, sent: 0, balance: -60 },
+    { userId: 'c', paid: 0, owed: 0, sent: 0, balance: -30 },
   ]);
   assert.deepEqual(payments, [
     { from: 'b', to: 'a', amount: 60 },
     { from: 'c', to: 'a', amount: 30 },
   ]);
-  assert.deepEqual(settleUp([{ userId: 'a', paid: 5, owed: 5, balance: 0 }]), []);
+  assert.deepEqual(settleUp([{ userId: 'a', paid: 5, owed: 5, sent: 0, balance: 0 }]), []);
 });
 
 test('personal categories that repeat a household cost are found by name', () => {

@@ -1,5 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
+import { internal } from './_generated/api';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { syncTables, tables, type SyncData, type SyncTable } from './schema';
@@ -74,6 +75,19 @@ export const push = mutation({
           editedAt: c.editedAt,
           updatedAt: ctx.db.vars.commitTs,
         } as never);
+        // Pay added from bank deposits depends on these; redo it to match.
+        if (c.table === 'workplaces' && existing.data && c.data) {
+          const before = existing.data as SyncData['workplaces'];
+          const after = c.data as SyncData['workplaces'];
+          if (
+            !!before.takeHome !== !!after.takeHome ||
+            (before.employment ?? 'employee') !== (after.employment ?? 'employee')
+          )
+            await ctx.scheduler.runAfter(0, internal.bankStore.redoWorkplace, {
+              userId,
+              workplaceId: c.id,
+            });
+        }
       } else if (c.data !== null) {
         await ctx.db.insert(c.table, {
           userId,

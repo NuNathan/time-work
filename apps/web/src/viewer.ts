@@ -15,6 +15,8 @@ export type Viewer = {
   scope: Scope;
   setScope: (scope: Scope) => void;
   now: number;
+  /** Saved in this browser only, with no account: no bank, budget or household. */
+  local: boolean;
 };
 
 export const ViewerContext = createContext<Viewer | null>(null);

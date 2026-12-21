@@ -79,6 +79,7 @@ export function taxOn(lines: Line[], year: number | null, factor = 1, province: 
     direct: all(a.directTips),
     self: all(a.self),
     noEi: all(a.noEi) + all(a.noEiTips),
+    takeHome: all(a.takeHome),
     tax: gross
       ? estimateTaxes(
           amounts(a.income),
@@ -87,6 +88,7 @@ export function taxOn(lines: Line[], year: number | null, factor = 1, province: 
             self: amounts(a.self),
             noEi: amounts(a.noEi),
             noEiTips: amounts(a.noEiTips),
+            takeHome: amounts(a.takeHome),
           },
           province,
         )

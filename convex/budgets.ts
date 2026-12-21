@@ -89,6 +89,17 @@ export const save = mutation({
     const ids = new Set<string>();
     const members =
       args.scope === 'household' ? await memberIds(ctx, owner as Id<'households'>) : null;
+    // Saving lines in a personal budget may name one of the person's own
+    // accounts. An account that's since been disconnected is dropped.
+    const accounts = new Set<string>();
+    if (args.scope === 'me')
+      for (const c of args.budget.categories) {
+        if (!c.account || c.kind !== 'saving' || accounts.has(c.account)) continue;
+        const account = await ctx.db.get('bankAccounts', c.account);
+        if (account && account.userId !== userId)
+          throw new ConvexError('Savings can only go into your own accounts.');
+        if (account) accounts.add(c.account);
+      }
     const categories = args.budget.categories.map((c) => {
       const name = c.name.trim();
       if (!name || name.length > MAX_NAME)
@@ -103,6 +114,13 @@ export const save = mutation({
       };
       // Only shared items are split.
       if (members && c.split) clean.split = checkSplit(c.split, members);
+      if (c.account && c.kind === 'saving' && accounts.has(c.account)) clean.account = c.account;
+      const group = c.group?.trim();
+      if (group) {
+        if (group.length > MAX_NAME)
+          throw new ConvexError(`Give each group a name of up to ${MAX_NAME} characters.`);
+        clean.group = group;
+      }
       return clean;
     });
     // A personal budget is for costs outside the household. Shared costs are
@@ -142,6 +160,85 @@ export const save = mutation({
   },
 });
 
+/**
+ * Moves lines from the person's own budget to the household's, split equally
+ * to start: one line, or a whole group, which keeps its group name. Both
+ * budgets change together, so a cost is never in both. Lines may be unsaved
+ * yet, so they're passed in. Spending already logged against them stays in the
+ * person's own log.
+ */
+export const moveToHousehold = mutation({
+  args: {
+    lines: v.array(
+      v.object({
+        id: v.string(),
+        name: v.string(),
+        amount: v.number(),
+        kind: v.union(v.literal('spending'), v.literal('saving')),
+      }),
+    ),
+    group: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireUser(ctx);
+    const member = await membership(ctx, userId);
+    if (!member) throw new ConvexError('Join or create a household first.');
+    if (!args.lines.length || args.lines.length > MAX_CATEGORIES)
+      throw new ConvexError('Choose what to move.');
+    const group = args.group?.trim();
+    if (group !== undefined && group.length > MAX_NAME) throw new ConvexError('Invalid group.');
+    const shared = await ctx.db
+      .query('budgets')
+      .withIndex('by_owner', (q) => q.eq('owner', member.householdId))
+      .unique();
+    const list = [...(shared?.categories ?? [])];
+    if (list.length + args.lines.length > MAX_CATEGORIES)
+      throw new ConvexError(
+        `The household budget can hold ${MAX_CATEGORIES} costs; it has ${list.length}.`,
+      );
+    for (const c of args.lines) {
+      const name = c.name.trim();
+      if (!name || name.length > MAX_NAME)
+        throw new ConvexError(`Give each line a name of up to ${MAX_NAME} characters first.`);
+      if (!c.id || c.id.length > 40) throw new ConvexError('Invalid category.');
+      if (sharedDuplicates([{ name }], list).length)
+        throw new ConvexError(
+          `The household already has ${name}. Remove it from your own budget instead.`,
+        );
+      // Keep the id so spending already logged under it can still be named.
+      const id = list.some((x) => x.id === c.id)
+        ? c.id.slice(0, 30) + Math.random().toString(36).slice(2, 10)
+        : c.id;
+      list.push({
+        id,
+        name,
+        amount: checkAmount(c.amount, 'monthly amount'),
+        kind: c.kind,
+        split: { mode: 'equal' },
+        ...(group ? { group } : {}),
+      });
+    }
+    if (shared) await ctx.db.patch('budgets', shared._id, { categories: list });
+    else
+      await ctx.db.insert('budgets', {
+        owner: member.householdId,
+        income: { source: 'tracked' },
+        categories: list,
+      });
+    const moved = new Set(args.lines.map((c) => c.id));
+    const mine = await ctx.db
+      .query('budgets')
+      .withIndex('by_owner', (q) => q.eq('owner', userId))
+      .unique();
+    if (mine?.categories.some((c) => moved.has(c.id)))
+      await ctx.db.patch('budgets', mine._id, {
+        categories: mine.categories.filter((c) => !moved.has(c.id)),
+      });
+    return null;
+  },
+});
+
 const expenseValidator = v.object({
   id: v.id('expenses'),
   day: v.string(),
@@ -150,6 +247,7 @@ const expenseValidator = v.object({
   note: v.union(v.string(), v.null()),
   addedBy: v.id('users'),
   paidBy: v.id('users'),
+  bankKey: v.union(v.string(), v.null()),
 });
 
 /**
@@ -201,6 +299,7 @@ export const expenses = query({
         note: e.note ?? null,
         addedBy: e.addedBy,
         paidBy: e.paidBy ?? e.addedBy,
+        bankKey: e.bankKey ?? null,
       }))
       .sort((a, b) => b.day.localeCompare(a.day));
   },
@@ -214,6 +313,8 @@ export const addExpense = mutation({
     amount: v.number(),
     note: v.optional(v.string()),
     paidBy: v.optional(v.id('users')),
+    // The bank transaction this was recorded from, as bank.transactions gives its id.
+    bankKey: v.optional(v.string()),
   },
   returns: v.id('expenses'),
   handler: async (ctx, args) => {
@@ -231,6 +332,19 @@ export const addExpense = mutation({
         throw new ConvexError('Choose someone in the household as the payer.');
       paidBy = args.paidBy;
     }
+    if (args.bankKey !== undefined) {
+      const txn = await ctx.db
+        .query('bankTransactions')
+        .withIndex('by_user_key', (q) => q.eq('userId', userId).eq('key', args.bankKey!))
+        .unique();
+      if (!txn) throw new ConvexError('That bank transaction is gone.');
+      const month = await ctx.db
+        .query('expenses')
+        .withIndex('by_owner_month', (q) => q.eq('owner', owner).eq('month', args.day.slice(0, 7)))
+        .take(2000);
+      if (month.some((e) => e.bankKey === args.bankKey))
+        throw new ConvexError('That transaction is already in the spending log.');
+    }
     return ctx.db.insert('expenses', {
       owner,
       month: args.day.slice(0, 7),
@@ -240,6 +354,7 @@ export const addExpense = mutation({
       note,
       addedBy: userId,
       paidBy,
+      bankKey: args.bankKey,
     });
   },
 });

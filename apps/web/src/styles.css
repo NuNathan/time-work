@@ -153,6 +153,14 @@ p {
   background: var(--paper);
   color: var(--night);
 }
+.nav-group {
+  margin: 14px 12px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(224, 218, 255, 0.5);
+}
 .nav svg {
   width: 18px;
   height: 18px;
@@ -228,6 +236,9 @@ p {
     overflow-x: auto;
     margin: 0 -16px;
     padding: 0 16px 4px;
+  }
+  .nav-group {
+    display: none;
   }
   .nav a {
     white-space: nowrap;
@@ -1404,4 +1415,13 @@ li.click-row {
   .recent-list .work-action {
     order: 0;
   }
+}
+.work-amount.not-counted {
+  color: var(--slate);
+  text-decoration: line-through;
+  text-decoration-color: rgba(104, 100, 124, 0.5);
+}
+.work-amount.not-counted .block {
+  text-decoration: none;
+  display: block;
 }

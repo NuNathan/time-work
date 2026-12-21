@@ -22,6 +22,10 @@ export const workplaceData = v.object({
   weeklyHours: v.optional(v.union(v.number(), v.null())),
   tips: v.optional(v.union(v.literal('direct'), v.literal('payroll'), v.null())),
   employment: v.optional(v.union(v.literal('employee'), v.literal('self'), v.literal('noEi'))),
+  // Pay here is recorded after tax, so it isn't taxed again.
+  takeHome: v.optional(v.boolean()),
+  // Pay here counts only from bank deposits; logged work is kept as a record.
+  payFrom: v.optional(v.literal('bank')),
   archived: v.optional(v.boolean()),
   createdAt: v.number(),
 });
@@ -106,11 +110,20 @@ export const budgetCategory = v.object({
   amount: v.number(),
   kind: v.union(v.literal('spending'), v.literal('saving')),
   split: v.optional(budgetSplit),
+  // Lines with the same group show together under it, like Streaming.
+  group: v.optional(v.string()),
+  // A personal saving line: the person's own bank account the money goes into.
+  account: v.optional(v.id('bankAccounts')),
 });
 const budgetOwner = v.union(v.id('users'), v.id('households'));
 
 export default defineSchema({
-  users: defineTable({ fullName: v.string(), province }),
+  users: defineTable({
+    fullName: v.string(),
+    province,
+    // Sealed YYYY-MM: when the person plans to retire.
+    retireOn: v.optional(v.string()),
+  }),
   // Two-step verification. `secret` is the authenticator app's shared key,
   // encrypted with the TWO_FACTOR_KEY environment variable (see
   // encryptSecret in packages/core/src/two-factor.ts). `enabled` stays false until the person confirms setup with a
@@ -160,7 +173,123 @@ export default defineSchema({
     addedBy: v.id('users'),
     // Who paid a household expense, for settling up. Defaults to addedBy.
     paidBy: v.optional(v.id('users')),
+    // The blind index of the bank transaction it was recorded from, so it
+    // isn't offered again.
+    bankKey: v.optional(v.string()),
   }).index('by_owner_month', ['owner', 'month']),
+  // Bank connections through Plaid. See convex/bank.ts. Every value a bank
+  // sends is sealed with BANK_DATA_KEY (packages/core/src/vault.ts) before it
+  // is stored, and Plaid's own identifiers are kept only as blind indexes.
+  // Plaintext here is limited to our own ids, dates and on/off settings.
+  //
+  // What a person lets Timework read from their banks. Pay and household
+  // matching read transactions, so they need transactions on.
+  bankSettings: defineTable({
+    userId: v.id('users'),
+    balances: v.boolean(),
+    transactions: v.boolean(),
+    pay: v.boolean(),
+    household: v.boolean(), // Share transfers to and from other members, to match them
+    dismissed: v.optional(v.string()), // Sealed list of suggestions they hid
+  }).index('by_user', ['userId']),
+  // A bank login. `itemId` is Plaid's id for it, which webhooks name. It is not
+  // secret: it is useless without the access token and our Plaid keys.
+  plaidItems: defineTable({
+    userId: v.id('users'),
+    itemId: v.string(),
+    token: v.string(), // Sealed access token
+    institution: v.string(), // Sealed { name, id }
+    cursor: v.optional(v.string()), // Sealed transactions sync cursor
+    status: v.union(v.literal('ok'), v.literal('relink'), v.literal('error')),
+    syncedAt: v.optional(v.number()),
+    // One sync at a time per bank. `syncing` is when the running sync's claim
+    // lapses (in case it crashed). `again` asks for one more sync after it,
+    // with the lowest history-retry attempt that was asked for.
+    syncing: v.optional(v.number()),
+    again: v.optional(v.number()),
+    // The bank doesn't report loan and card terms, so they aren't asked for.
+    noTerms: v.optional(v.boolean()),
+  })
+    .index('by_user', ['userId'])
+    .index('by_item', ['itemId']),
+  bankAccounts: defineTable({
+    userId: v.id('users'),
+    item: v.id('plaidItems'),
+    key: v.string(), // Blind index of Plaid's account id
+    info: v.string(), // Sealed { name, officialName, mask, type, subtype }
+    balance: v.optional(v.string()), // Sealed { current, available, limit, currency }
+    balanceAt: v.optional(v.number()),
+    // Sealed { rate, minimum, nextDue, lastPayment } as the bank reports them
+    // for loans and cards (Plaid Liabilities). Kept only while balances are on.
+    terms: v.optional(v.string()),
+    // Sealed { rate, monthly, retirement }: the yearly interest rate and the
+    // monthly payment or contribution the person set for the Savings and
+    // loans page, and whether the account counts toward retirement.
+    plan: v.optional(v.string()),
+  })
+    .index('by_user', ['userId'])
+    .index('by_item', ['item'])
+    .index('by_user_key', ['userId', 'key']),
+  bankTransactions: defineTable({
+    userId: v.id('users'),
+    account: v.id('bankAccounts'),
+    key: v.string(), // Blind index of Plaid's transaction id
+    day: v.string(), // YYYY-MM-DD, for finding a month's transactions
+    data: v.string(), // Sealed amount, description, merchant, category and more
+  })
+    .index('by_user_day', ['userId', 'day'])
+    .index('by_user_key', ['userId', 'key'])
+    .index('by_account', ['account']),
+  // Deposits that count as pay at a workplace. `data` is sealed, since it
+  // names the payer: { match, accountId, workplaceId, kind, afterTax, from }.
+  payRules: defineTable({ userId: v.id('users'), data: v.string() }).index('by_user', ['userId']),
+  // A pay entry made from a deposit, so it is made once, and not again after
+  // the person deletes or edits it. `extraId` is the entry in the extra table.
+  // `transaction` is the transaction's blind index, which stays the same if
+  // its row is deleted and fetched again.
+  bankImports: defineTable({
+    userId: v.id('users'),
+    transaction: v.string(),
+    rule: v.id('payRules'),
+    extraId: v.string(),
+  })
+    .index('by_user_transaction', ['userId', 'transaction'])
+    .index('by_rule', ['rule']),
+  // A savings target for a person or a household. Its progress is the sum of
+  // the linked accounts' balances, or `saved` when none are linked. Only an
+  // account's owner can link it, and a household goal then shows its balance
+  // to the household.
+  savingsGoals: defineTable({
+    owner: budgetOwner,
+    createdBy: v.id('users'),
+    name: v.string(),
+    target: v.number(),
+    targetDay: v.optional(v.string()), // YYYY-MM-DD
+    monthly: v.optional(v.number()), // Used when there's no target day
+    accounts: v.array(v.id('bankAccounts')),
+    saved: v.number(), // Entered by hand, when no account is linked
+    startSaved: v.number(),
+    startDay: v.string(),
+  }).index('by_owner', ['owner']),
+  // How a household's members are related for tax: couples file as a couple
+  // for benefits and credits, roommates file on their own.
+  householdTax: defineTable({
+    householdId: v.id('households'),
+    pairs: v.array(
+      v.object({
+        a: v.id('users'),
+        b: v.id('users'),
+        kind: v.union(
+          v.literal('married'),
+          v.literal('commonLaw'),
+          v.literal('roommates'),
+          v.literal('family'),
+        ),
+        since: v.optional(v.string()), // YYYY-MM
+      }),
+    ),
+    children: v.number(), // Under 18, living in the household
+  }).index('by_household', ['householdId']),
   workplaces: synced('workplaces'),
   tasks: synced('tasks'),
   hours: synced('hours'),

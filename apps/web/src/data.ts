@@ -33,7 +33,7 @@ export type PersonData = { loaded: boolean; data: Backup; denied: boolean };
 class Feed {
   private records = new Map<string, Change>();
   private cursor: Cursor = { ...emptyCursor };
-  private stop: () => void = () => {};
+  private unsubscribe: () => void = () => {};
   private listeners = new Set<() => void>();
   private uses = 0;
   snapshot: PersonData = {
@@ -57,6 +57,13 @@ class Feed {
       }
     };
   };
+
+  /** Safe to call more than once: Convex throws on a second unsubscribe. */
+  private stop() {
+    const unsubscribe = this.unsubscribe;
+    this.unsubscribe = () => {};
+    unsubscribe();
+  }
 
   private follow() {
     this.stop();
@@ -100,7 +107,7 @@ class Feed {
         });
       if (moved) this.follow();
     };
-    this.stop = watch.onUpdate(update);
+    this.unsubscribe = watch.onUpdate(update);
     update();
   }
 

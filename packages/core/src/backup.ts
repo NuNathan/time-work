@@ -25,7 +25,9 @@ export function readBackup(contents: string): Backup {
       !/^#[a-f\d]{6}$/i.test(w.color) ||
       !rate(w.hourlyRate) ||
       !timestamp(w.createdAt) ||
-      !optionalFlag(w.archived)
+      !optionalFlag(w.archived) ||
+      !optionalFlag(w.takeHome) ||
+      (w.payFrom !== undefined && w.payFrom !== 'bank')
     )
       throw Error('Invalid or duplicate workplace in backup.');
     if (

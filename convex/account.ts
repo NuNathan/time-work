@@ -6,6 +6,7 @@ import type { Id } from './_generated/dataModel';
 import { syncTables } from './schema';
 import { deleteBudget, leaveHousehold } from './households';
 import { forgetTwoFactor } from './twoFactor';
+import { eraseBankData } from './bankStore';
 
 // Rows deleted per transaction. A larger account continues in scheduled runs.
 const BATCH = 500;
@@ -23,6 +24,8 @@ async function eraseAccount(ctx: MutationCtx, userId: Id<'users'>) {
   await ctx.runMutation(components.authUsername.public.deleteUsername, { userId });
   await forgetTwoFactor(ctx, userId);
   await leaveHousehold(ctx, userId);
+  // Revokes bank access at Plaid and deletes every bank record.
+  await eraseBankData(ctx, userId);
   await deleteBudget(ctx, userId);
   if (await ctx.db.get('users', userId)) await ctx.db.delete('users', userId);
   await eraseBatch(ctx, userId);
@@ -42,6 +45,19 @@ async function eraseBatch(ctx: MutationCtx, userId: Id<'users'>) {
       return;
     }
   }
+  // Transactions of deleted bank accounts that didn't fit in one go.
+  const txns = await ctx.db
+    .query('bankTransactions')
+    .withIndex('by_user_day', (q) => q.eq('userId', userId))
+    .take(left);
+  for (const row of txns) await ctx.db.delete('bankTransactions', row._id);
+  const imports = await ctx.db
+    .query('bankImports')
+    .withIndex('by_user_transaction', (q) => q.eq('userId', userId))
+    .take(Math.max(0, left - txns.length));
+  for (const row of imports) await ctx.db.delete('bankImports', row._id);
+  if (txns.length + imports.length >= left)
+    await ctx.scheduler.runAfter(0, internal.account.eraseData, { userId });
 }
 
 export const eraseData = internalMutation({

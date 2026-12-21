@@ -186,6 +186,7 @@ export const removeMember = mutation({
     const member = await membership(ctx, args.userId);
     if (member?.householdId !== household._id) return null;
     await ctx.db.delete('members', member._id);
+    await unlinkAccounts(ctx, household._id, args.userId);
     return null;
   },
 });
@@ -198,6 +199,7 @@ export async function leaveHousehold(ctx: MutationCtx, userId: Id<'users'>) {
   const member = await membership(ctx, userId);
   if (!member) return;
   await ctx.db.delete('members', member._id);
+  await unlinkAccounts(ctx, member.householdId, userId);
   const household = await ctx.db.get('households', member.householdId);
   if (!household) return;
   const next = await ctx.db
@@ -210,7 +212,38 @@ export async function leaveHousehold(ctx: MutationCtx, userId: Id<'users'>) {
     return;
   }
   await deleteBudget(ctx, household._id);
+  for (const goal of await ctx.db
+    .query('savingsGoals')
+    .withIndex('by_owner', (q) => q.eq('owner', household._id))
+    .take(100))
+    await ctx.db.delete('savingsGoals', goal._id);
+  const tax = await ctx.db
+    .query('householdTax')
+    .withIndex('by_household', (q) => q.eq('householdId', household._id))
+    .unique();
+  if (tax) await ctx.db.delete('householdTax', tax._id);
   await ctx.db.delete('households', household._id);
+}
+
+/** Stops a departing member's accounts counting toward the household's goals. */
+async function unlinkAccounts(
+  ctx: MutationCtx,
+  householdId: Id<'households'>,
+  userId: Id<'users'>,
+) {
+  const goals = await ctx.db
+    .query('savingsGoals')
+    .withIndex('by_owner', (q) => q.eq('owner', householdId))
+    .take(100);
+  for (const goal of goals) {
+    const kept = [];
+    for (const id of goal.accounts) {
+      const account = await ctx.db.get('bankAccounts', id);
+      if (account && account.userId !== userId) kept.push(id);
+    }
+    if (kept.length !== goal.accounts.length)
+      await ctx.db.patch('savingsGoals', goal._id, { accounts: kept });
+  }
 }
 
 /** Deletes a budget and up to a few thousand of its expenses. */

@@ -67,6 +67,8 @@ export type IncomeSplit = {
   self?: Map<number, number>;
   noEi?: Map<number, number>;
   noEiTips?: Map<number, number>;
+  /** Income recorded after tax, like take-home pay. It's in `annual` but isn't taxed. */
+  takeHome?: Map<number, number>;
 };
 
 // Annual planning estimate, assuming work and residence in the same province.
@@ -81,6 +83,7 @@ export function estimateTaxes(
     self = new Map(),
     noEi = new Map(),
     noEiTips = new Map(),
+    takeHome = new Map(),
   } = split;
   let gross = 0,
     federal = 0,
@@ -90,9 +93,10 @@ export function estimateTaxes(
     ei = 0,
     qpip = 0;
   const qc = province === 'QC';
-  for (const [year, income] of annual) {
+  for (const [year, total] of annual) {
     const t = tables[String(year) as keyof typeof tables];
     if (!t || !t.regions[province]) return null;
+    const income = Math.max(0, total - sum(takeHome, year));
     const business = Math.min(income, sum(self, year));
     const employmentIncome = income - business;
     // In Quebec we assume a regulated establishment and declared tips.
@@ -131,7 +135,7 @@ export function estimateTaxes(
     );
     federal += qc ? federalTax * (1 - 0.165) : federalTax;
     provincial += regionalTax(t, province, taxable, credits, personal, employmentIncome, income);
-    gross += income;
+    gross += total;
   }
   const totalTax = federal + provincial + cpp + qpp + ei + qpip;
   return {

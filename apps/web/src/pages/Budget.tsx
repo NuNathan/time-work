@@ -3,11 +3,12 @@ import { useMutation, useQuery } from 'convex/react';
 import type { Id } from '@backend/_generated/dataModel';
 import { balances, settleUp, type Split } from '@timework/core/budget';
 import { reason } from '../records';
-import { Plan, type Draft } from './Plan';
+import { Plan, bundle, type Draft } from './Plan';
 import { api } from '@backend/_generated/api';
 import { useBudget, type BudgetScope, type BudgetState, type Category } from '../budget-data';
 import { dayLabel, dayOf, money, monthLong, monthOf, parseMoney, shiftMonth } from '../format';
 import { Empty, Icon, PageHead, Tabs } from '../ui';
+import { BankSpending, MonthSoFar, PlanFromBank, useMonthTransfers } from './BankBudget';
 import { useViewer } from '../viewer';
 
 export function BudgetScopeTabs({
@@ -66,7 +67,24 @@ export function Budget() {
         <p className="muted">Loading budget…</p>
       ) : (
         <>
+          {scope === 'me' && (
+            <MonthSoFar
+              categories={categories}
+              shared={sharedItems.map((i) => ({
+                id: i.id,
+                name: i.name,
+                mine: i.parts.get(me.id) ?? 0,
+              }))}
+              myShare={state.household?.myShare ?? 0}
+            />
+          )}
           <div hidden={log}>
+            <PlanFromBank
+              scope={scope}
+              state={state}
+              draft={draft}
+              onChange={(value) => setDrafts((current) => ({ ...current, [owner]: value }))}
+            />
             <Plan
               key={owner}
               scope={scope}
@@ -132,6 +150,7 @@ function Spending({
   const today = dayOf(new Date(now));
   const [day, setDay] = useState(today);
   const [selected, setCategoryId] = useState('');
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0]?.id;
   const [payer, setPayer] = useState<string>(me.id);
   const paidBy = people.find((p) => p.userId === payer)?.userId ?? me.id;
@@ -141,6 +160,10 @@ function Spending({
   const [busy, setBusy] = useState(false);
   const value = parseMoney(amount);
   const names = new Map(categories.map((c) => [c.id, c.name]));
+  // Lines moved to the household keep their id, so older personal spending is still named.
+  if (!isHousehold)
+    for (const item of shared?.items ?? [])
+      if (!names.has(item.id)) names.set(item.id, `${item.name} (now shared)`);
   const who = new Map(people.map((p) => [p.userId as string, p.isMe ? 'you' : firstName(p.name)]));
   const spent = new Map<string, number>();
   for (const e of expenses ?? [])
@@ -155,14 +178,24 @@ function Spending({
   const splits = new Map<string, Split | undefined>(
     (shared?.items ?? []).map((i) => [i.id, i.split]),
   );
-  const owedBalances = (list: typeof expenses) =>
+  // Money members sent each other this month, matched from their banks.
+  const transfers = useMonthTransfers(month, isHousehold && members.length > 1);
+  const [countTransfers, setCountTransfers] = useState(true);
+  const owedBalances = (list: typeof expenses, payments: typeof transfers.payments = []) =>
     balances(
       (list ?? []).map((e) => ({ categoryId: e.categoryId, amount: e.amount, paidBy: e.paidBy })),
       splits,
       ids,
       incomes,
+      payments,
     );
-  const householdBalances = isHousehold && shared ? owedBalances(expenses) : [];
+  const householdBalances =
+    isHousehold && shared
+      ? owedBalances(expenses, countTransfers ? transfers.payments : [])
+      : [];
+  const logged = new Set(
+    [...(expenses ?? []), ...(sharedExpenses ?? [])].flatMap((e) => (e.bankKey ? [e.bankKey] : [])),
+  );
   const myHouseholdSpent =
     !isHousehold && shared
       ? (owedBalances(sharedExpenses).find((b) => b.userId === me.id)?.owed ?? 0)
@@ -247,19 +280,52 @@ function Spending({
                   className="household-row"
                 />
               )}
-              {categories.map((c) => (
-                <SpendRow
-                  key={c.id}
-                  name={
-                    <>
-                      {c.name}
-                      {c.kind === 'saving' && <span className="muted small"> (saving)</span>}
-                    </>
-                  }
-                  planned={c.amount}
-                  spent={spent.get(c.id) ?? 0}
-                />
-              ))}
+              {bundle(categories).flatMap((entry) => {
+                const line = (c: Category, child?: boolean) => (
+                  <SpendRow
+                    key={c.id}
+                    className={child ? 'spend-child' : undefined}
+                    name={
+                      <>
+                        {c.name}
+                        {c.kind === 'saving' && <span className="muted small"> (saving)</span>}
+                      </>
+                    }
+                    planned={c.amount}
+                    spent={spent.get(c.id) ?? 0}
+                  />
+                );
+                if ('row' in entry) return [line(entry.row)];
+                // A group: its total, and its lines when opened.
+                const open = openGroups.has(entry.name);
+                return [
+                  <SpendRow
+                    key={'g:' + entry.name}
+                    className="spend-group"
+                    name={
+                      <button
+                        type="button"
+                        className="spend-toggle"
+                        aria-expanded={open}
+                        onClick={() => {
+                          const next = new Set(openGroups);
+                          if (!next.delete(entry.name)) next.add(entry.name);
+                          setOpenGroups(next);
+                        }}
+                      >
+                        <Icon name={open ? 'down' : 'right'} size={14} />
+                        {entry.name}{' '}
+                        <span className="muted small">
+                          {entry.rows.length} item{entry.rows.length === 1 ? '' : 's'}
+                        </span>
+                      </button>
+                    }
+                    planned={entry.rows.reduce((a, c) => a + c.amount, 0)}
+                    spent={entry.rows.reduce((a, c) => a + (spent.get(c.id) ?? 0), 0)}
+                  />,
+                  ...(open ? entry.rows.map((c) => line(c, true)) : []),
+                ];
+              })}
             </tbody>
             <tfoot>
               <tr>
@@ -294,11 +360,21 @@ function Spending({
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
               >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                {bundle(categories).map((entry) =>
+                  'row' in entry ? (
+                    <option key={entry.row.id} value={entry.row.id}>
+                      {entry.row.name}
+                    </option>
+                  ) : (
+                    <optgroup key={'g:' + entry.name} label={entry.name}>
+                      {entry.rows.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ),
+                )}
               </select>
             </label>
             {isHousehold && people.length > 1 && (
@@ -340,6 +416,7 @@ function Spending({
           </p>
         )}
         {error && <p className="error small">{error}</p>}
+        <BankSpending key={month} scope={scope} month={month} categories={categories} logged={logged} />
 
         {expenses && expenses.length > 0 && (
           <div className="list">
@@ -377,7 +454,14 @@ function Spending({
         )}
       </section>
       {isHousehold && members.length > 1 && expenses && (
-        <SettleUp month={month} list={householdBalances} who={who} />
+        <SettleUp
+          month={month}
+          list={householdBalances}
+          who={who}
+          transfers={transfers.payments}
+          countTransfers={countTransfers}
+          setCountTransfers={setCountTransfers}
+        />
       )}
     </>
   );
@@ -421,21 +505,48 @@ function SettleUp({
   month,
   list,
   who,
+  transfers,
+  countTransfers,
+  setCountTransfers,
 }: {
   month: string;
   list: ReturnType<typeof balances>;
   who: Map<string, string>;
+  transfers: { from: string; to: string; amount: number; day: string }[];
+  countTransfers: boolean;
+  setCountTransfers: (on: boolean) => void;
 }) {
   const payments = settleUp(list);
   const name = (id: string) => who.get(id) ?? 'a former member';
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const showSent = countTransfers && transfers.length > 0;
   const paid = list.reduce((a, b) => a + b.paid, 0);
   return (
     <section className="panel settle">
       <div className="panel-head">
         <h2>Settle up for {monthLong(month)}</h2>
       </div>
-      {paid === 0 ? (
+      {transfers.length > 0 && (
+        <div className="settle-transfers">
+          <label className="row small">
+            <input
+              type="checkbox"
+              checked={countTransfers}
+              onChange={(e) => setCountTransfers(e.target.checked)}
+            />
+            Count transfers between members, matched from your banks
+          </label>
+          <ul className="muted small">
+            {transfers.map((t, i) => (
+              <li key={i}>
+                {dayLabel(t.day)}: {cap(name(t.from))} sent {name(t.to)}{' '}
+                <span className="num">{money(t.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {paid === 0 && !(countTransfers && transfers.length) ? (
         <p className="muted small">Nothing shared has been recorded this month.</p>
       ) : (
         <>
@@ -456,6 +567,7 @@ function SettleUp({
                   <th>Person</th>
                   <th className="r">Paid</th>
                   <th className="r">Their part</th>
+                  {showSent && <th className="r">Sent to others</th>}
                   <th className="r">Balance</th>
                 </tr>
               </thead>
@@ -465,6 +577,9 @@ function SettleUp({
                     <td>{cap(name(b.userId))}</td>
                     <td className="r">{money(b.paid)}</td>
                     <td className="r">{money(b.owed)}</td>
+                    {showSent && (
+                      <td className="r">{b.sent < 0 ? '−' + money(-b.sent) : money(b.sent)}</td>
+                    )}
                     <td className={'r' + (b.balance < 0 ? ' error' : '')}>
                       {b.balance < 0 ? '−' + money(-b.balance) : money(b.balance)}
                     </td>

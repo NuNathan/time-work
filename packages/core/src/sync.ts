@@ -79,6 +79,8 @@ export function flatten({ workplaces, tasks }: Backup): Map<string, Record> {
         'weeklyHours',
         'tips',
         'employment',
+        'takeHome',
+        'payFrom',
         'archived',
         'createdAt',
       ]),

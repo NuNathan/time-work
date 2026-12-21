@@ -65,21 +65,36 @@ export function cleanCustom(
 }
 
 export type SharedExpense = { categoryId: string; amount: number; paidBy: string };
-export type Balance = { userId: string; paid: number; owed: number; balance: number };
+export type Balance = {
+  userId: string;
+  paid: number;
+  owed: number;
+  sent: number; // Paid straight to other members, net of what they sent back
+  balance: number;
+};
+export type MemberPayment = { from: string; to: string; amount: number };
 
 /**
  * What each member paid toward shared spending and what their part of it was,
  * following each item's split. A positive balance means the others owe them.
- * Spending on an item that was since removed is shared evenly.
+ * Spending on an item that was since removed is shared evenly. Payments from
+ * one member to another, like an e-transfer for rent, settle part of it.
  */
 export function balances(
   expenses: SharedExpense[],
   splits: Map<string, Split | undefined>,
   members: string[],
   incomes: Record<string, number> = {},
+  payments: MemberPayment[] = [],
 ): Balance[] {
   const paid = new Map(members.map((id) => [id, 0]));
   const owed = new Map(members.map((id) => [id, 0]));
+  const sent = new Map(members.map((id) => [id, 0]));
+  for (const p of payments) {
+    if (!sent.has(p.from) || !sent.has(p.to)) continue;
+    sent.set(p.from, sent.get(p.from)! + p.amount);
+    sent.set(p.to, sent.get(p.to)! - p.amount);
+  }
   for (const e of expenses) {
     if (paid.has(e.paidBy)) paid.set(e.paidBy, paid.get(e.paidBy)! + e.amount);
     const parts = divide(e.amount, splitFractions(splits.get(e.categoryId), members, incomes));
@@ -89,7 +104,8 @@ export function balances(
   return members.map((userId) => {
     const p = round(paid.get(userId)!);
     const o = round(owed.get(userId)!);
-    return { userId, paid: p, owed: o, balance: round(p - o) };
+    const s = round(sent.get(userId)!);
+    return { userId, paid: p, owed: o, sent: s, balance: round(p + s - o) };
   });
 }
 

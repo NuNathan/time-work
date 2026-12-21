@@ -12,6 +12,16 @@ const app = defineApp({
     // characters, from `openssl rand -hex 32`. Losing or changing it turns off
     // codes from authenticator apps for everyone; recovery codes still work.
     TWO_FACTOR_KEY: v.string(),
+    // Plaid API keys, from https://dashboard.plaid.com/developers/keys. Optional
+    // so the app deploys before they're set; the Plaid functions refuse to run
+    // without them. PLAID_ENV picks which Plaid host the keys belong to.
+    PLAID_CLIENT_ID: v.optional(v.string()),
+    PLAID_SECRET: v.optional(v.string()),
+    PLAID_ENV: v.optional(v.union(v.literal('sandbox'), v.literal('production'))),
+    // Encrypts everything stored from banks: 64 hex characters, from
+    // `openssl rand -hex 32`. Losing or changing it makes stored bank data
+    // unreadable; reconnecting the banks fetches it again.
+    BANK_DATA_KEY: v.string(),
   },
 });
 app.use(migrations);
