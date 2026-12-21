@@ -126,6 +126,10 @@ export default defineSchema({
     province,
     // Sealed YYYY-MM: when the person plans to retire.
     retireOn: v.optional(v.string()),
+    // Set to true in the dashboard to let this person connect banks. Off by
+    // default. Turning it off stops new connections; banks already connected
+    // keep syncing until the person removes them.
+    canLinkBanks: v.optional(v.boolean()),
   }),
   // Two-step verification. `secret` is the authenticator app's shared key,
   // encrypted with the TWO_FACTOR_KEY environment variable (see

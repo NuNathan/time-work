@@ -108,6 +108,20 @@ async function signedIn(ctx: ActionCtx): Promise<Id<'users'>> {
   return userId;
 }
 
+export const mayLinkBanks = internalQuery({
+  args: { userId: v.id('users') },
+  returns: v.boolean(),
+  handler: async (ctx, { userId }) => (await ctx.db.get('users', userId))?.canLinkBanks === true,
+});
+
+/** The caller, if their account is allowed to connect banks (users.canLinkBanks). */
+async function bankLinker(ctx: ActionCtx): Promise<Id<'users'>> {
+  const userId = await signedIn(ctx);
+  if (!(await ctx.runQuery(internal.plaid.mayLinkBanks, { userId })))
+    throw new ConvexError('Bank connections aren’t turned on for your account.');
+  return userId;
+}
+
 async function rateLimit(ctx: ActionCtx, name: 'bankLink', userId: Id<'users'>) {
   const status = await limiter.limit(ctx, name, { key: userId });
   if (!status.ok)
@@ -130,7 +144,7 @@ export const createLinkToken = action({
   args: { item: v.optional(v.id('plaidItems')) },
   returns: v.string(),
   handler: async (ctx, args) => {
-    const userId = await signedIn(ctx);
+    const userId = await bankLinker(ctx);
     await rateLimit(ctx, 'bankLink', userId);
     const common = {
       user: { client_user_id: userId },
@@ -212,7 +226,7 @@ export const exchangePublicToken = action({
   args: { publicToken: v.string(), settings: settingsValidator },
   returns: v.id('plaidItems'),
   handler: async (ctx, args) => {
-    const userId = await signedIn(ctx);
+    const userId = await bankLinker(ctx);
     try {
       return await connect(ctx, userId, args.publicToken, args.settings);
     } catch (e) {

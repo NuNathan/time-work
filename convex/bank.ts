@@ -40,6 +40,7 @@ export const overview = query({
     v.null(),
     v.object({
       configured: v.boolean(),
+      allowed: v.boolean(), // This account may connect banks (users.canLinkBanks)
       sandbox: v.boolean(),
       settings: settingsValidator,
       chosen: v.boolean(), // They've picked what to share at least once
@@ -65,6 +66,7 @@ export const overview = query({
       .take(20);
     return {
       configured: !!env.PLAID_CLIENT_ID && !!env.PLAID_SECRET,
+      allowed: (await ctx.db.get('users', userId))?.canLinkBanks === true,
       sandbox: (env.PLAID_ENV ?? 'sandbox') === 'sandbox',
       settings: await settingsFor(ctx, userId),
       chosen: !!row,

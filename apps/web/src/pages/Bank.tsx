@@ -43,6 +43,8 @@ export function Bank() {
           Bank connections aren’t set up on this server yet. Add Plaid keys to the backend to turn
           them on.
         </p>
+      ) : !overview.items.length && !overview.allowed ? (
+        <p className="note-box">Bank connections aren’t turned on for your account.</p>
       ) : !overview.items.length ? (
         <Intro onConnect={() => setConnecting(true)} sandbox={overview.sandbox} />
       ) : (
@@ -60,9 +62,11 @@ export function Bank() {
                 { value: 'settings', label: 'Settings' },
               ]}
             />
-            <button className="button secondary small" onClick={() => setConnecting(true)}>
-              <Icon name="plus" size={16} /> Connect a bank
-            </button>
+            {overview.allowed && (
+              <button className="button secondary small" onClick={() => setConnecting(true)}>
+                <Icon name="plus" size={16} /> Connect a bank
+              </button>
+            )}
           </div>
           {view === 'accounts' && (
             <Accounts overview={overview} openSettings={() => setView('settings')} />
@@ -74,7 +78,7 @@ export function Bank() {
           {view === 'settings' && <Settings overview={overview} />}
         </>
       )}
-      {connecting && overview.configured && (
+      {connecting && overview.configured && overview.allowed && (
         <ConnectDialog
           initial={overview.chosen ? overview.settings : undefined}
           sandbox={overview.sandbox}
