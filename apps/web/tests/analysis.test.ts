@@ -42,7 +42,7 @@ test('a week spanning New Year belongs to the year in which it ends', () => {
   assert.equal(hours('2025-12-29', 'all'), 37.5);
 });
 
-test('all-time savings use each year’s own income and omit unsupported estimates', () => {
+test('all-time savings use each year’s own income, and years without tables borrow rates', () => {
   const lines = [...week('2025-12-15'), ...week('2026-12-14')];
   const estimate = taxOn(lines, null);
   assert.equal(estimate.gross, 2250);
@@ -55,7 +55,9 @@ test('all-time savings use each year’s own income and omit unsupported estimat
       ]),
     ),
   );
-  assert.equal(taxOn([...lines, ...week('2024-12-16')], null).tax, null);
+  const withEarlier = taxOn([...lines, ...week('2024-12-16')], null).tax!;
+  assert.deepEqual(withEarlier.borrowed, [{ year: 2024, rates: 2025 }]);
+  assert.ok(withEarlier.totalTax >= estimate.tax!.totalTax);
 });
 
 test('household estimates apply each member’s residence separately', () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { profileProblem, provinceOptions } from '../src/profile';
-import { estimateTaxes } from '../src/taxes';
+import { estimateTaxes, taxYearFor } from '../src/taxes';
 import tables from '../src/tax-brackets.json';
 import { annualIncome } from '../src/earnings';
 
@@ -33,7 +33,11 @@ test('both tax years cover all signup choices, with increasing bracket threshold
         near(t.totalTax + t.netIncome, amount);
       }
     }
-    assert.equal(estimateTaxes(new Map([[2024, 40000]]), {}, value), null);
+    // A year before the tables uses the first year's rates.
+    assert.equal(
+      estimateTaxes(new Map([[2024, 40000]]), {}, value)!.totalTax,
+      estimateTaxes(new Map([[2025, 40000]]), {}, value)!.totalTax,
+    );
   }
 });
 
@@ -107,4 +111,29 @@ test('take-home pay counts as income but is not taxed again', () => {
   const none = estimateTaxes(only.income, only.split, 'ON')!;
   assert.equal(none.totalTax, 0);
   assert.equal(none.netIncome, 30000);
+});
+
+test('a year without tax tables uses the closest year’s rates and says so', () => {
+  const at2026 = estimateTaxes(new Map([[2026, 60000]]), {}, 'ON')!;
+  const at2027 = estimateTaxes(new Map([[2027, 60000]]), {}, 'ON')!;
+  assert.equal(at2027.totalTax, at2026.totalTax);
+  assert.deepEqual(at2026.borrowed, []);
+  assert.deepEqual(at2027.borrowed, [{ year: 2027, rates: 2026 }]);
+  // Older years use the first tables, and all-time totals still work.
+  const allTime = estimateTaxes(
+    new Map([
+      [2024, 30000],
+      [2026, 30000],
+      [2027, 30000],
+    ]),
+    {},
+    'AB',
+  );
+  assert.ok(allTime && allTime.totalTax > 0);
+  assert.deepEqual(allTime.borrowed, [
+    { year: 2024, rates: 2025 },
+    { year: 2027, rates: 2026 },
+  ]);
+  assert.equal(taxYearFor(2030), 2026);
+  assert.equal(taxYearFor(2025), 2025);
 });

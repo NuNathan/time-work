@@ -1,5 +1,5 @@
 import { components, internal } from './_generated/api';
-import { mutation, type MutationCtx } from './_generated/server';
+import { env, mutation, type MutationCtx } from './_generated/server';
 import type { RegisteredMutation } from 'convex/server';
 import { setupConvexAuth } from '@convex-dev/auth/server';
 import {
@@ -15,7 +15,7 @@ import {
   type Validator,
 } from 'convex/values';
 import { province } from './schema';
-import { profileProblem } from '../packages/core/src/profile';
+import { mayRegister, profileProblem } from '../packages/core/src/profile';
 import {
   challengeUser,
   codeError,
@@ -25,7 +25,17 @@ import {
   verifyCode,
 } from './twoFactor';
 
-const auth = setupConvexAuth({ component: components.auth });
+const DAY_SECONDS = 24 * 60 * 60;
+
+// A session ends after a week without use. The apps refresh it whenever they
+// are open (about once a minute), which restarts the week, so someone who
+// uses Timework stays signed in. The year cap only ends sessions that have
+// been in use every week for a year.
+const auth = setupConvexAuth({
+  component: components.auth,
+  refreshInactivityTimeoutSeconds: 7 * DAY_SECONDS,
+  sessionMaxLifetimeSeconds: 365 * DAY_SECONDS,
+});
 export const { signOut, refreshSession, isAuthenticated } = auth;
 
 // Email is the case-insensitive login identifier. It is not proof of mailbox ownership.
@@ -49,13 +59,19 @@ const register = (
   }
 )._handler;
 
+// SIGNUP_EMAILS, when set, limits who can create an account.
+type SignUpClosed = { status: 'error'; userError: { error: 'SIGN_UP_CLOSED' } };
+
 export const signUp = mutation({
   args: { email: v.string(), fullName: v.string(), province, password: v.string() },
-  handler: async (ctx, args): Promise<SignUpResult> => {
+  handler: async (ctx, args): Promise<SignUpResult | SignUpClosed> => {
     const email = args.email.trim().toLowerCase();
     const fullName = args.fullName.trim();
     const issue = profileProblem(email, fullName, args.province);
     if (issue) throw new ConvexError(issue);
+    if (!mayRegister(email, env.SIGNUP_EMAILS)) {
+      return { status: 'error', userError: { error: 'SIGN_UP_CLOSED' } };
+    }
     const result = await register(ctx, { username: email, password: args.password });
     if (result.status === 'complete') {
       const id = ctx.db.normalizeId('users', result.tokens.userId);

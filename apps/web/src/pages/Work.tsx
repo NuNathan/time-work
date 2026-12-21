@@ -8,7 +8,7 @@ import { usePersonData } from '../data';
 import { ClockInDialog, ExtraDialog, HoursDialog, WorkplaceDialog } from '../dialogs';
 import { dayLabel, hours, money, moneyExact } from '../format';
 import { TimerList } from '../timers';
-import { Empty, Icon, PageHead } from '../ui';
+import { Empty, Icon, PageHead, Panel } from '../ui';
 import { countsAsPay } from '@timework/core/pay-source';
 import { useViewer } from '../viewer';
 
@@ -76,13 +76,9 @@ export function Work() {
             </button>
           </div>
           {timers.length > 0 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Shifts and tasks</h2>
-                <span className="muted small">Open one to see its history or fix a time.</span>
-              </div>
+            <Panel title="Shifts and tasks" note="Open one to see its history or fix a time.">
               <TimerList tasks={timers} places={places} editable />
-            </section>
+            </Panel>
           )}
           <div className="split">
             <Recent
@@ -176,10 +172,7 @@ function Recent({
 }) {
   const [limit, setLimit] = useState(6);
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>{title}</h2>
-      </div>
+    <Panel title={title}>
       {!rows.length ? (
         <p className="muted small">{empty}</p>
       ) : (
@@ -195,7 +188,11 @@ function Recent({
               </span>
               <span
                 className={'work-amount num' + (r.counted ? '' : ' not-counted')}
-                title={r.counted ? undefined : 'Not counted: this workplace’s pay comes from bank deposits'}
+                title={
+                  r.counted
+                    ? undefined
+                    : 'Not counted: this workplace’s pay comes from bank deposits'
+                }
               >
                 {moneyExact(r.amount)}
                 {!r.counted && <span className="muted small block">not counted</span>}
@@ -223,7 +220,7 @@ function Recent({
           </button>
         </div>
       )}
-    </section>
+    </Panel>
   );
 }
 

@@ -1,7 +1,8 @@
 import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
 import { mutation, query } from './_generated/server';
-import { openFor, requireSignedIn, sealFor, settingsFor, type Terms } from './bankData';
+import { openFor, sealFor, settingsFor, type Terms } from './bankData';
+import { requireUser } from './access';
 
 // What the person sets for the Savings and loans page: a rate, payment or
 // contribution, and whether it counts toward retirement, for each of their
@@ -79,7 +80,7 @@ export const savePlan = mutation({
   args: { account: v.id('bankAccounts'), plan: planValidator },
   returns: v.null(),
   handler: async (ctx, { account, plan }) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     const row = await ctx.db.get('bankAccounts', account);
     if (!row || row.userId !== userId) throw new ConvexError('That account was not found.');
     const clean: Plan = {
@@ -99,7 +100,7 @@ export const setRetirement = mutation({
   args: { retireOn: v.union(v.string(), v.null()) },
   returns: v.null(),
   handler: async (ctx, { retireOn }) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     if (retireOn !== null) {
       if (!MONTH.test(retireOn)) throw new ConvexError('Choose a month.');
       const year = Number(retireOn.slice(0, 4));

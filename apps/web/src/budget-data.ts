@@ -7,7 +7,7 @@ import { inRange } from '@timework/core/ledger';
 import { useLedgers, type Person } from './data';
 import { monthLong, monthOf, shiftMonth } from './format';
 import { useViewer } from './viewer';
-import { taxOn, taxYears } from './analysis';
+import { taxOn } from './analysis';
 
 export type BudgetScope = 'me' | 'household';
 export type Category = Infer<typeof budgetCategory>;
@@ -40,11 +40,10 @@ function useTrackedIncomes(people: Person[]) {
   const first = shiftMonth(thisMonth, -MONTHS);
   const last = shiftMonth(thisMonth, -1);
   const year = new Date(viewer.now).getFullYear();
-  const taxYear = taxYears.includes(year) ? year : taxYears[taxYears.length - 1];
   const each = new Map<string, { gross: number; taxes: number }>();
   for (const p of ledgers) {
     const lines = inRange(p.lines, first + '-01', last + '-31');
-    const { gross: yearly, tax } = taxOn(lines, taxYear, 12 / MONTHS, p.person.province);
+    const { gross: yearly, tax } = taxOn(lines, year, 12 / MONTHS, p.person.province);
     each.set(p.person.userId, { gross: yearly / 12, taxes: (tax?.totalTax ?? 0) / 12 });
   }
   return { loaded, each, basis: `Average of ${monthLong(first)} to ${monthLong(last)}` };

@@ -17,7 +17,9 @@ backup to move browser-only records to an account.
 | [convex](convex) | The backend: accounts, synced records, households and budgets |
 | [docs](docs) | How things work and how to design screens |
 
-Use Node.js 22.13+ on the 22.x line or 24.3+ on the 24.x line. This is an npm
+Use Node.js 22.13 or later on the 22.x line. That's what `engines` in the root
+`package.json` asks for and what Vercel builds with. Node 24.3+ also works
+locally, though npm warns that it doesn't match `engines`. This is an npm
 workspace, so install once at the root.
 
 ## Get started
@@ -42,7 +44,7 @@ the root `.env.local`. See [Accounts, sync and the website](docs/sync.md).
 Checks:
 
 ```bash
-npm test            # shared calculations, sync and website tests
+npm test            # calculations, website, Convex functions and phone sync
 npm run typecheck   # convex, core, mobile and web
 npm run lint        # the phone app
 npm run build -w @timework/web

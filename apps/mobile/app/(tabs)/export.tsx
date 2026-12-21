@@ -232,6 +232,9 @@ export default function AnalysisScreen() {
                 {province === 'QC'
                   ? ' Tips are assumed to be declared in a regulated establishment.'
                   : ''}
+                {taxes.borrowed
+                  .map((b) => ` ${b.year} uses ${b.rates} rates until its tax tables are added.`)
+                  .join('')}
               </Copy>
               <Panel style={ui.inset}>
                 <Amount label="Federal tax" value={money(taxes.federal)} />

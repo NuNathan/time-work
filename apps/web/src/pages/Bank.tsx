@@ -19,8 +19,8 @@ import { EditPlan, pct, rateLabel, rateNote, termsLine } from '../plan-edit';
 import { usePlanModels, type Model } from '../plans-data';
 import { dayLabel, money, moneyExact, percent } from '../format';
 import { usePlaidLink } from '../plaid';
-import { reason } from '../records';
-import { Empty, Icon, PageHead, Tabs, type IconName } from '../ui';
+import { useSubmit } from '../submit';
+import { Empty, ErrorText, Icon, type IconName, PageHead, Panel, Tabs } from '../ui';
 import { useViewer } from '../viewer';
 import { Pay } from './BankPay';
 
@@ -35,8 +35,8 @@ export function Bank() {
   return (
     <div className="page bank-page">
       <PageHead title="Banking">
-        Your connected banks: balances, pay found in your deposits, and transactions. Plan with
-        them on <a href="#/savings">Savings &amp; loans</a> and <a href="#/budget">Budget</a>.
+        Your connected banks: balances, pay found in your deposits, and transactions. Plan with them
+        on <a href="#/savings">Savings &amp; loans</a> and <a href="#/budget">Budget</a>.
       </PageHead>
       {!overview.configured ? (
         <p className="note-box">
@@ -64,7 +64,9 @@ export function Bank() {
               <Icon name="plus" size={16} /> Connect a bank
             </button>
           </div>
-          {view === 'accounts' && <Accounts overview={overview} openSettings={() => setView('settings')} />}
+          {view === 'accounts' && (
+            <Accounts overview={overview} openSettings={() => setView('settings')} />
+          )}
           {view === 'pay' && <Pay overview={overview} openSettings={() => setView('settings')} />}
           {view === 'transactions' && (
             <Transactions overview={overview} openSettings={() => setView('settings')} />
@@ -122,7 +124,9 @@ function Protection() {
     <div className="bank-protect">
       <h3>How your bank data is protected</h3>
       <ul className="muted small">
-        <li>Bank data is encrypted (AES-256) before it’s saved, with a key only the server holds.</li>
+        <li>
+          Bank data is encrypted (AES-256) before it’s saved, with a key only the server holds.
+        </li>
         <li>Timework only reads your accounts. It can’t move money.</li>
         <li>Turning something off deletes what was saved for it.</li>
         <li>Disconnecting a bank revokes Timework’s access at Plaid and deletes its data.</li>
@@ -135,10 +139,10 @@ function SandboxHint() {
   return (
     <div className="note-box bank-sandbox">
       <p>
-        <b>Test mode (Plaid sandbox).</b> No real banks. In Plaid’s window, pick any bank and sign in
-        with username <code>user_transactions_dynamic</code> and any password for realistic pay,
-        bills and subscriptions. <code>user_good</code> / <code>pass_good</code> gives simpler
-        data. If asked for a code, use <code>1234</code>.
+        <b>Test mode (Plaid sandbox).</b> No real banks. In Plaid’s window, pick any bank and sign
+        in with username <code>user_transactions_dynamic</code> and any password for realistic pay,
+        bills and subscriptions. <code>user_good</code> / <code>pass_good</code> gives simpler data.
+        If asked for a code, use <code>1234</code>.
       </p>
     </div>
   );
@@ -162,12 +166,18 @@ function NeedsSignIn({ overview }: { overview: BankOverview }) {
           </button>
         </p>
       ))}
-      {link.error && <p className="error small">{link.error}</p>}
+      <ErrorText text={link.error} />
     </div>
   );
 }
 
-type Feature = { key: keyof BankSettings; label: string; note: string; needs?: 'transactions'; household?: boolean };
+type Feature = {
+  key: keyof BankSettings;
+  label: string;
+  note: string;
+  needs?: 'transactions';
+  household?: boolean;
+};
 const features: Feature[] = [
   {
     key: 'balances',
@@ -299,11 +309,7 @@ function ConnectDialog({
               </p>
             )}
             {sandbox && <SandboxHint />}
-            {link.error && (
-              <p className="error small" role="alert">
-                {link.error}
-              </p>
-            )}
+            <ErrorText text={link.error} />
             <div className="dialog-actions">
               <span className="muted small">Next, sign in to your bank in Plaid’s window.</span>
               <span className="grow" />
@@ -322,7 +328,15 @@ function ConnectDialog({
   );
 }
 
-function Off({ title, children, openSettings }: { title: string; children: ReactNode; openSettings: () => void }) {
+function Off({
+  title,
+  children,
+  openSettings,
+}: {
+  title: string;
+  children: ReactNode;
+  openSettings: () => void;
+}) {
   return (
     <Empty title={title}>
       <p className="muted">{children}</p>
@@ -340,7 +354,14 @@ const sum = (list: BankAccount[], pick: (a: BankAccount) => number | null) =>
 // "current" balance is money you have in a bank account but money you owe on
 // a card or loan, and "available" is what you can spend or still borrow.
 type KindKey = 'depository' | 'credit' | 'loan' | 'investment' | 'other';
-type Kind = { key: KindKey; title: string; icon: IconName; css: string; owe?: boolean; note?: string };
+type Kind = {
+  key: KindKey;
+  title: string;
+  icon: IconName;
+  css: string;
+  owe?: boolean;
+  note?: string;
+};
 const kinds: Kind[] = [
   {
     key: 'depository',
@@ -388,7 +409,8 @@ function AccountTile({
   onEdit: () => void;
 }) {
   const b = a.balance;
-  const used = kind.key === 'credit' && b?.limit ? Math.min(1, Math.max(0, (b.current ?? 0) / b.limit)) : null;
+  const used =
+    kind.key === 'credit' && b?.limit ? Math.min(1, Math.max(0, (b.current ?? 0) / b.limit)) : null;
   const creditLeft =
     b?.available ?? (b?.limit != null && b.current != null ? b.limit - b.current : null);
   return (
@@ -457,7 +479,13 @@ function AccountTile({
   );
 }
 
-function Accounts({ overview, openSettings }: { overview: BankOverview; openSettings: () => void }) {
+function Accounts({
+  overview,
+  openSettings,
+}: {
+  overview: BankOverview;
+  openSettings: () => void;
+}) {
   const accounts = useQuery(api.bank.accounts, {});
   const { byAccount } = usePlanModels();
   const [editing, setEditing] = useState<string | null>(null);
@@ -469,7 +497,8 @@ function Accounts({ overview, openSettings }: { overview: BankOverview; openSett
       </Off>
     );
   if (!accounts) return <p className="muted">Loading accounts…</p>;
-  if (!accounts.length) return <p className="muted">Fetching your accounts… This takes a moment.</p>;
+  if (!accounts.length)
+    return <p className="muted">Fetching your accounts… This takes a moment.</p>;
   const groups = kinds
     .map((kind) => {
       const rows = accounts.filter((a) => kindOf(a.type) === kind.key);
@@ -517,8 +546,8 @@ function Accounts({ overview, openSettings }: { overview: BankOverview; openSett
         {Number.isFinite(updated)
           ? `Updated ${new Date(updated).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}`
           : 'Not updated yet'}
-        {' · '}Balances update every few hours. Banks report rates for loans and credit cards;
-        for savings and investments, set the rate yourself.
+        {' · '}Balances update every few hours. Banks report rates for loans and credit cards; for
+        savings and investments, set the rate yourself.
       </p>
       {editModel && <EditPlan m={editModel} onClose={() => setEditing(null)} />}
     </>
@@ -549,11 +578,20 @@ function badgeColor(category: string | null | undefined) {
   return { background, color };
 }
 
-function Transactions({ overview, openSettings }: { overview: BankOverview; openSettings: () => void }) {
+function Transactions({
+  overview,
+  openSettings,
+}: {
+  overview: BankOverview;
+  openSettings: () => void;
+}) {
   const today = useToday();
   const [days, setDays] = useState(30);
   const on = overview.settings.transactions;
-  const txns = useQuery(api.bank.transactions, on ? { from: shiftDay(today, -days), to: today } : 'skip');
+  const txns = useQuery(
+    api.bank.transactions,
+    on ? { from: shiftDay(today, -days), to: today } : 'skip',
+  );
   const accounts = useQuery(api.bank.accounts, on ? {} : 'skip');
   if (!on)
     return (
@@ -568,11 +606,7 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
     return !a || spendingAccount(a.type);
   });
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>Last {days} days</h2>
-        <span className="muted small">Bank and credit card accounts</span>
-      </div>
+    <Panel title={<>Last {days} days</>} note="Bank and credit card accounts">
       {!shown.length ? (
         <p className="muted">
           No transactions yet. Right after connecting, the bank can take a few minutes to send them.
@@ -585,7 +619,11 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
               <section key={day} className="txn-day" aria-label={dayLabel(day)}>
                 <h3 className="txn-day-head">
                   <span>
-                    {day === today ? 'Today' : day === shiftDay(today, -1) ? 'Yesterday' : dayLabel(day)}
+                    {day === today
+                      ? 'Today'
+                      : day === shiftDay(today, -1)
+                        ? 'Yesterday'
+                        : dayLabel(day)}
                   </span>
                   {out > 0 && <span className="num">{moneyExact(out)} out</span>}
                 </h3>
@@ -594,7 +632,11 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
                     const name = t.merchant ?? t.name;
                     return (
                       <div key={t.id}>
-                        <span className="txn-badge" style={badgeColor(t.category)} aria-hidden="true">
+                        <span
+                          className="txn-badge"
+                          style={badgeColor(t.category)}
+                          aria-hidden="true"
+                        >
                           {name.trim().charAt(0).toUpperCase()}
                         </span>
                         <span className="grow">
@@ -602,7 +644,9 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
                           {t.pending && <span className="pill">Pending</span>}
                           <span className="muted small block">
                             {categoryLabel(t.category)} ·{' '}
-                            {names.get(t.accountId) ? accountLabel(names.get(t.accountId)!) : 'Account'}
+                            {names.get(t.accountId)
+                              ? accountLabel(names.get(t.accountId)!)
+                              : 'Account'}
                           </span>
                         </span>
                         <span className={'num txn-amount' + (t.amount < 0 ? ' in' : '')}>
@@ -622,7 +666,7 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
           Show {days < 90 ? '90 days' : 'the past year'}
         </button>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -631,8 +675,7 @@ function Settings({ overview }: { overview: BankOverview }) {
   const remove = useAction(api.plaid.removeBank);
   const link = usePlaidLink();
   const [draft, setDraft] = useState<BankSettings | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
   const [saved, setSaved] = useState(false);
   const [removing, setRemoving] = useState<Id<'plaidItems'> | null>(null);
   const value = draft ?? overview.settings;
@@ -641,17 +684,11 @@ function Settings({ overview }: { overview: BankOverview }) {
   );
 
   async function save() {
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       await update({ settings: value });
       setDraft(null);
       setSaved(true);
-    } catch (e) {
-      setError(reason(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -672,7 +709,7 @@ function Settings({ overview }: { overview: BankOverview }) {
             from deposits stay.
           </p>
         )}
-        {error && <p className="error small">{error}</p>}
+        <ErrorText text={error} />
         <div className="row">
           <button className="button" disabled={!draft || busy} onClick={() => void save()}>
             {busy ? 'Saving…' : 'Save'}
@@ -718,7 +755,7 @@ function Settings({ overview }: { overview: BankOverview }) {
             </div>
           ))}
         </div>
-        {link.error && <p className="error small">{link.error}</p>}
+        <ErrorText text={link.error} />
         <Protection />
       </section>
       {removing && (
@@ -727,16 +764,8 @@ function Settings({ overview }: { overview: BankOverview }) {
             className="dialog-body"
             onSubmit={async (e) => {
               e.preventDefault();
-              setBusy(true);
-              try {
-                await remove({ item: removing });
-                setRemoving(null);
-              } catch (err) {
-                setError(reason(err));
-                setRemoving(null);
-              } finally {
-                setBusy(false);
-              }
+              await run(() => remove({ item: removing }));
+              setRemoving(null);
             }}
           >
             <p>

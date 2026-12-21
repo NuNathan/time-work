@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import type { Person } from '../data';
 import { groupBy, inRange, total } from '@timework/core/ledger';
-import { ScopeSelect } from '../App';
+import { ScopeSelect } from '../scope-select';
 import { useLedgers } from '../data';
 import { LiveWork } from '../live';
 import { hours, money, monthLong, monthRange, monthShort } from '../format';
 import { ColumnChart, SegmentedBar, type Series } from '../charts';
-import { Empty, Icon, PageHead, Select } from '../ui';
+import { Empty, Icon, PageHead, Panel, Select } from '../ui';
 import { OverviewMoney } from './OverviewMoney';
 import { scoped, useViewer } from '../viewer';
 import { householdTax, periodRange, periods, seriesColors, type Period } from '../analysis';
@@ -56,12 +57,6 @@ export function Overview({ local = false }: { local?: boolean }) {
     title: monthLong(m),
     values: byMonth.get(m) ?? {},
   }));
-  const hourColumns = months.map((m) => ({
-    key: m,
-    label: spansYears && m.endsWith('-01') ? m.slice(0, 4) : spansYears ? '' : monthShort(m),
-    title: monthLong(m),
-    values: { hours: hoursByMonth.get(m) ?? 0 },
-  }));
 
   const rows = selected
     .flatMap(({ person, data, lines }) =>
@@ -78,7 +73,6 @@ export function Overview({ local = false }: { local?: boolean }) {
       }),
     )
     .sort((a, b) => b.t.earnings - a.t.earnings);
-  const top = rows[0]?.t.earnings || 1;
   const sources = (
     [
       { key: 'wages', label: 'Hourly pay', color: '#6243D9', ink: '#fff' },
@@ -92,7 +86,6 @@ export function Overview({ local = false }: { local?: boolean }) {
   // A salary or fee without hours must not inflate another job’s hourly average.
   const payWithoutHours = rows.reduce((amount, { t }) => amount + (t.hours ? 0 : t.earnings), 0);
   const average = sum.hours ? money((sum.earnings - payWithoutHours) / sum.hours) : '—';
-  const extra = sum.tips + sum.bonus + sum.other;
 
   return (
     <div className="page">
@@ -127,70 +120,19 @@ export function Overview({ local = false }: { local?: boolean }) {
       ) : (
         loaded && (
           <>
-            <section className="stub" aria-label="Pay summary">
-              <div className="stub-head">
-                <h2>{range.label}</h2>
-                <span className="muted small">
-                  {together ? `${people.length} people` : people[0]?.name}
-                </span>
-              </div>
-              <div className="stub-lines">
-                <div className="stub-line lead">
-                  <span className="label">Earned</span>
-                  <span className="value">{money(sum.earnings)}</span>
-                </div>
-                {tax !== null ? (
-                  <>
-                    <div className="stub-line">
-                      <span className="label">Estimated tax and deductions</span>
-                      <span className="value num">
-                        <span className="op">−</span>
-                        {money(tax)}
-                      </span>
-                    </div>
-                    <div className="stub-line">
-                      <span className="label">Take-home</span>
-                      <span className="value num">
-                        <span className="op">=</span>
-                        {money(sum.earnings - tax)}
-                      </span>
-                    </div>
-                  </>
-                ) : null}
-                {sum.hours > 0 && (
-                <div className="stub-line">
-                  <span className="label">Hours worked</span>
-                  <span className="value num">{hours(sum.hours)}</span>
-                </div>
-                )}
-                {sum.hours > 0 && (
-                <div className="stub-line">
-                  <span className="label">Average per hour</span>
-                  <span className="value num">{average}</span>
-                  {sum.hours > 0 && payWithoutHours > 0 ? (
-                    <span className="muted small">Only workplaces with logged hours</span>
-                  ) : (
-                    sum.hours > 0 &&
-                    extra > 0 &&
-                    !sum.self &&
-                    !sum.salary && (
-                      <span className="muted small">
-                        {money(sum.wages / sum.hours)} before tips and extra
-                      </span>
-                    )
-                  )}
-                </div>
-                )}
-              </div>
-            </section>
+            <PayStub
+              title={range.label}
+              who={together ? `${people.length} people` : people[0]?.name}
+              sum={sum}
+              tax={tax}
+              average={average}
+              hoursOnlySome={payWithoutHours > 0}
+            />
 
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Pay and hours by month</h2>
-                <span className="muted small">
-                  {money(sum.earnings)} · {hours(sum.hours)}
-                </span>
-              </div>
+            <Panel
+              title="Pay and hours by month"
+              note={`${money(sum.earnings)} · ${hours(sum.hours)}`}
+            >
               <ColumnChart
                 columns={columns}
                 series={series}
@@ -199,7 +141,7 @@ export function Overview({ local = false }: { local?: boolean }) {
                 height={300}
                 line={{
                   label: 'Hours',
-                  values: hourColumns.map((c) => c.values.hours),
+                  values: months.map((m) => hoursByMonth.get(m) ?? 0),
                   format: hours,
                   tick: (v) => String(Math.round(v)),
                   color: '#27204B',
@@ -211,101 +153,22 @@ export function Overview({ local = false }: { local?: boolean }) {
                   No hours logged in this period. Hours you log on My work show as the line.
                 </p>
               )}
-            </section>
+            </Panel>
 
-            <section className="panel">
-              <div className="panel-head">
-                <h2>By workplace</h2>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Workplace</th>
-                      <th className="r">Hours</th>
-                      {sources.map((s) => (
-                        <th key={s.key} className="r">
-                          {s.label}
-                        </th>
-                      ))}
-                      <th className="r">Earned</th>
-                      <th className="r">Per hour</th>
-                      <th className="bar-cell">
-                        <span className="sr-only">Share</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r) => (
-                      <tr
-                        key={r.who.userId + '/' + r.id}
-                        className={r.href ? 'click-row' : undefined}
-                        onClick={() => {
-                          if (!r.href) return;
-                          viewer.setScope(r.who.userId);
-                          window.location.hash = r.href;
-                        }}
-                      >
-                        <td>
-                          <i className="dot" style={{ background: r.color }} />
-                          {r.href ? (
-                            <a className="place-link" href={r.href}>
-                              {r.name}
-                            </a>
-                          ) : (
-                            r.name
-                          )}
-                          {together && <span className="muted small"> ({r.who.name})</span>}
-                        </td>
-                        <td className="r">{hours(r.t.hours)}</td>
-                        {sources.map((s) => (
-                          <td key={s.key} className="r">
-                            {r.t[s.key] ? money(r.t[s.key]) : '—'}
-                          </td>
-                        ))}
-                        <td className="r">
-                          <b>{money(r.t.earnings)}</b>
-                        </td>
-                        <td className="r">{r.t.hours ? money(r.t.earnings / r.t.hours) : '—'}</td>
-                        <td className="bar-cell">
-                          <div className="meter" aria-hidden="true">
-                            <span
-                              style={{
-                                width: `${(r.t.earnings / top) * 100}%`,
-                                background: r.color,
-                              }}
-                            />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  {rows.length > 1 && (
-                    <tfoot>
-                      <tr>
-                        <td>Total</td>
-                        <td className="r">{hours(sum.hours)}</td>
-                        {sources.map((s) => (
-                          <td key={s.key} className="r">
-                            {money(sum[s.key])}
-                          </td>
-                        ))}
-                        <td className="r">{money(sum.earnings)}</td>
-                        <td className="r">{average}</td>
-                        <td />
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            </section>
+            <WorkplaceTable
+              rows={rows}
+              sources={sources}
+              sum={sum}
+              average={average}
+              together={together}
+              onOpen={(r) => {
+                viewer.setScope(r.who.userId);
+                window.location.hash = r.href!;
+              }}
+            />
 
             {sources.length > 0 && (
-              <section className="panel">
-                <div className="panel-head">
-                  <h2>Where your pay comes from</h2>
-                  <span className="muted small">{money(sum.earnings)} gross</span>
-                </div>
+              <Panel title="Where your pay comes from" note={`${money(sum.earnings)} gross`}>
                 <SegmentedBar
                   parts={sources.map((s) => ({
                     label: s.label + ' ' + money(sum[s.key]),
@@ -320,11 +183,196 @@ export function Overview({ local = false }: { local?: boolean }) {
                     toward income.
                   </p>
                 )}
-              </section>
+              </Panel>
             )}
           </>
         )
       )}
     </div>
+  );
+}
+
+type Totals = ReturnType<typeof total>;
+type Source = { key: keyof Totals; label: string; color: string; ink: string };
+type WorkplaceRow = {
+  id: string;
+  name: string;
+  color: string;
+  who: Person;
+  href?: string;
+  t: Totals;
+};
+
+function StubLine({ label, op, children }: { label: string; op?: string; children: ReactNode }) {
+  return (
+    <div className="stub-line">
+      <span className="label">{label}</span>
+      <span className="value num">
+        {op && <span className="op">{op}</span>}
+        {children}
+      </span>
+    </div>
+  );
+}
+
+/** Earnings for the period, laid out like a pay stub. */
+function PayStub({
+  title,
+  who,
+  sum,
+  tax,
+  average,
+  hoursOnlySome,
+}: {
+  title: string;
+  who?: string;
+  sum: Totals;
+  tax: number | null;
+  average: string;
+  /** Some pay has no hours, like a salary, so the average leaves it out. */
+  hoursOnlySome: boolean;
+}) {
+  const extra = sum.tips + sum.bonus + sum.other;
+  return (
+    <section className="stub" aria-label="Pay summary">
+      <div className="stub-head">
+        <h2>{title}</h2>
+        <span className="muted small">{who}</span>
+      </div>
+      <div className="stub-lines">
+        <div className="stub-line lead">
+          <span className="label">Earned</span>
+          <span className="value">{money(sum.earnings)}</span>
+        </div>
+        {tax !== null && (
+          <>
+            <StubLine label="Estimated tax and deductions" op="−">
+              {money(tax)}
+            </StubLine>
+            <StubLine label="Take-home" op="=">
+              {money(sum.earnings - tax)}
+            </StubLine>
+          </>
+        )}
+        {sum.hours > 0 && <StubLine label="Hours worked">{hours(sum.hours)}</StubLine>}
+        {sum.hours > 0 && (
+          <div className="stub-line">
+            <span className="label">Average per hour</span>
+            <span className="value num">{average}</span>
+            {hoursOnlySome ? (
+              <span className="muted small">Only workplaces with logged hours</span>
+            ) : (
+              extra > 0 &&
+              !sum.self &&
+              !sum.salary && (
+                <span className="muted small">
+                  {money(sum.wages / sum.hours)} before tips and extra
+                </span>
+              )
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Hours and pay by workplace, with each one's share of the total. */
+function WorkplaceTable({
+  rows,
+  sources,
+  sum,
+  average,
+  together,
+  onOpen,
+}: {
+  rows: WorkplaceRow[];
+  sources: readonly Source[];
+  sum: Totals;
+  average: string;
+  together: boolean;
+  onOpen: (row: WorkplaceRow) => void;
+}) {
+  const top = rows[0]?.t.earnings || 1;
+  return (
+    <Panel title="By workplace">
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Workplace</th>
+              <th className="r">Hours</th>
+              {sources.map((s) => (
+                <th key={s.key} className="r">
+                  {s.label}
+                </th>
+              ))}
+              <th className="r">Earned</th>
+              <th className="r">Per hour</th>
+              <th className="bar-cell">
+                <span className="sr-only">Share</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr
+                key={r.who.userId + '/' + r.id}
+                className={r.href ? 'click-row' : undefined}
+                onClick={() => r.href && onOpen(r)}
+              >
+                <td>
+                  <i className="dot" style={{ background: r.color }} />
+                  {r.href ? (
+                    <a className="place-link" href={r.href}>
+                      {r.name}
+                    </a>
+                  ) : (
+                    r.name
+                  )}
+                  {together && <span className="muted small"> ({r.who.name})</span>}
+                </td>
+                <td className="r">{hours(r.t.hours)}</td>
+                {sources.map((s) => (
+                  <td key={s.key} className="r">
+                    {r.t[s.key] ? money(r.t[s.key]) : '—'}
+                  </td>
+                ))}
+                <td className="r">
+                  <b>{money(r.t.earnings)}</b>
+                </td>
+                <td className="r">{r.t.hours ? money(r.t.earnings / r.t.hours) : '—'}</td>
+                <td className="bar-cell">
+                  <div className="meter" aria-hidden="true">
+                    <span
+                      style={{
+                        width: `${(r.t.earnings / top) * 100}%`,
+                        background: r.color,
+                      }}
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 1 && (
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td className="r">{hours(sum.hours)}</td>
+                {sources.map((s) => (
+                  <td key={s.key} className="r">
+                    {money(sum[s.key])}
+                  </td>
+                ))}
+                <td className="r">{money(sum.earnings)}</td>
+                <td className="r">{average}</td>
+                <td />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </Panel>
   );
 }

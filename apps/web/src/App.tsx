@@ -1,29 +1,45 @@
 import { profileProblem, provinceOptions, regions, type Province } from '@timework/core/profile';
 import { useAuthActions } from '@convex-dev/auth/react';
 import { BrowserWork, BrowserWorkContext } from './browser-work';
-import { useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
-import { authMessage } from './auth-message';
+import { authMessage } from '@backend/authMessage';
 import { forgetFeeds, type Person } from './data';
 import { offerTwoFactorAfterSignUp, TwoFactorOffer, twoFactorOfferPending } from './two-factor';
-import { Icon, Logo, Select, Tabs, type IconName } from './ui';
-import { ViewerContext, useNow, useRoute, useViewer, type Scope, type Viewer } from './viewer';
-import { Overview } from './pages/Overview';
-import { Taxes } from './pages/Taxes';
-import { Budget } from './pages/Budget';
-import { Flow } from './pages/Flow';
-import { HouseholdPage } from './pages/Household';
-import { Account } from './pages/Account';
-import { Workplaces } from './pages/Workplaces';
-import { Work } from './pages/Work';
-import { Task } from './pages/Task';
-import { Bank } from './pages/Bank';
-import { SavingsLoans } from './pages/SavingsLoans';
+import { ErrorText, Field, Icon, type IconName, Logo, Tabs } from './ui';
+import { ViewerContext, useNow, useRoute, type Scope, type Viewer } from './viewer';
+import { useSubmit } from './submit';
+// Each page loads when first opened, so signing in, and browser-only work,
+// don't download the bank, budget and money flow pages.
+const Overview = lazy(() => import('./pages/Overview').then((m) => ({ default: m.Overview })));
+const Taxes = lazy(() => import('./pages/Taxes').then((m) => ({ default: m.Taxes })));
+const Budget = lazy(() => import('./pages/Budget').then((m) => ({ default: m.Budget })));
+const Flow = lazy(() => import('./pages/Flow').then((m) => ({ default: m.Flow })));
+const HouseholdPage = lazy(() =>
+  import('./pages/Household').then((m) => ({ default: m.HouseholdPage })),
+);
+const Account = lazy(() => import('./pages/Account').then((m) => ({ default: m.Account })));
+const Workplaces = lazy(() =>
+  import('./pages/Workplaces').then((m) => ({ default: m.Workplaces })),
+);
+const Work = lazy(() => import('./pages/Work').then((m) => ({ default: m.Work })));
+const Task = lazy(() => import('./pages/Task').then((m) => ({ default: m.Task })));
+const Bank = lazy(() => import('./pages/Bank').then((m) => ({ default: m.Bank })));
+const SavingsLoans = lazy(() =>
+  import('./pages/SavingsLoans').then((m) => ({ default: m.SavingsLoans })),
+);
 
 export function App() {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const me = useQuery(api.users.me, isAuthenticated ? {} : 'skip');
+  // Downloaded records belong to one account. However the session ended,
+  // drop them when nobody, or someone else, is signed in.
+  const settled = !isLoading && !(isAuthenticated && me === undefined);
+  const signedIn = isAuthenticated && me ? me.id : null;
+  useEffect(() => {
+    if (settled) forgetFeeds(signedIn ?? undefined);
+  }, [settled, signedIn]);
   if (isLoading || (isAuthenticated && me === undefined))
     return <div className="main muted">Loading…</div>;
   if (!isAuthenticated || !me) return <SignedOut />;
@@ -189,6 +205,14 @@ function Shell({
               >
                 <Icon name={p.icon} />
                 {p.label}
+                {p.route === 'household' && !!household?.requests.length && (
+                  <span
+                    className="nav-count"
+                    aria-label={`${household.requests.length} waiting to join`}
+                  >
+                    {household.requests.length}
+                  </span>
+                )}
               </a>,
             ])}
             <a
@@ -205,7 +229,9 @@ function Shell({
             {!exitLocal && <SignOutButton />}
           </div>
         </aside>
-        <main className="main">{page}</main>
+        <main className="main">
+          <Suspense fallback={<p className="muted">Loading…</p>}>{page}</Suspense>
+        </main>
         {offerTwoFactor && <TwoFactorOffer onClose={() => setOfferTwoFactor(false)} />}
       </div>
     </ViewerContext.Provider>
@@ -214,17 +240,12 @@ function Shell({
 
 function SignOutButton() {
   const { signOut } = useAuthActions();
-  const [busy, setBusy] = useState(false);
-
-  async function handleSignOut() {
-    setBusy(true);
-    try {
+  const { busy, run } = useSubmit();
+  const handleSignOut = () =>
+    run(async () => {
       await signOut();
       forgetFeeds();
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
   return (
     <button type="button" className="rail-signout" disabled={busy} onClick={handleSignOut}>
@@ -234,27 +255,9 @@ function SignOutButton() {
   );
 }
 
-/** Choose whose numbers to see: yours, a household member's, or everyone's. */
-export function ScopeSelect({ allowHousehold = true }: { allowHousehold?: boolean }) {
-  const { people, scope, setScope, household } = useViewer();
-  if (people.length < 2) return null;
-  const options = [
-    ...people.map((p) => ({
-      value: p.userId as Scope,
-      label: p.isMe ? `${p.name} (you)` : p.name,
-    })),
-    ...(allowHousehold && household
-      ? [{ value: 'household' as Scope, label: `${household.name}, together` }]
-      : []),
-  ];
-  const value = options.some((o) => o.value === scope) ? scope : people[0].userId;
-  return <Select label="Showing" value={value} options={options} onChange={setScope} />;
-}
-
 function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError: string }) {
   const signUp = useMutation(api.auth.signUp);
   const { setSession } = useAuthActions();
-  const [signingUp, setSigningUp] = useState(false);
   const [fullName, setFullName] = useState('');
   const [province, setProvince] = useState<Province>('AB');
   const [confirmation, setConfirmation] = useState('');
@@ -262,10 +265,11 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const { busy, error, setError, run } = useSubmit(
+    () => 'Couldn’t complete sign-in. Check your connection and try again.',
+  );
   // Set once the password is right on an account with two-step verification.
   const [challenge, setChallenge] = useState<string | null>(null);
-  const busy = signingUp;
 
   if (challenge) {
     return (
@@ -285,15 +289,13 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || !email.trim() || !password) return;
-    setError('');
     const address = email.trim().toLowerCase();
     if (mode === 'up') {
       const problem = profileProblem(address, fullName, province);
       if (problem) return setError(problem);
       if (password !== confirmation) return setError('The passwords don’t match.');
     }
-    setSigningUp(true);
-    try {
+    await run(async () => {
       const result =
         mode === 'up'
           ? await signUp({ email: address, password, fullName, province })
@@ -307,11 +309,7 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
         offerTwoFactorAfterSignUp();
       }
       await setSession(result.tokens);
-    } catch {
-      setError('Couldn’t complete sign-in. Check your connection and try again.');
-    } finally {
-      setSigningUp(false);
-    }
+    });
   }
   return (
     <AuthLayout>
@@ -337,8 +335,7 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
             : 'Use the same account on the web and phone to keep your work in sync.'}
         </p>
         {mode === 'up' && (
-          <label className="field">
-            Full name
+          <Field label="Full name">
             <input
               required
               maxLength={80}
@@ -346,10 +343,9 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
             />
-          </label>
+          </Field>
         )}
-        <label className="field">
-          Email
+        <Field label="Email">
           <input
             type="email"
             required
@@ -361,20 +357,18 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
             spellCheck={false}
             autoFocus
           />
-        </label>
-        <label className="field">
-          Password
+        </Field>
+        <Field label="Password">
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
           />
-        </label>
+        </Field>
         {mode === 'up' && (
           <>
-            <label className="field">
-              Confirm password
+            <Field label="Confirm password">
               <input
                 type="password"
                 autoComplete="new-password"
@@ -382,9 +376,8 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
                 onChange={(e) => setConfirmation(e.target.value)}
                 required
               />
-            </label>
-            <label className="field">
-              Province or territory of residence
+            </Field>
+            <Field label="Province or territory of residence">
               <select value={province} onChange={(e) => setProvince(e.target.value as Province)}>
                 {provinceOptions.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -392,7 +385,7 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
                   </option>
                 ))}
               </select>
-            </label>
+            </Field>
             <p className="muted small">
               Use at least 10 characters for your password. Your province determines your tax
               estimate.
@@ -403,11 +396,7 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
             </p>
           </>
         )}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
+        <ErrorText text={error} />
         <button className="button" disabled={busy || !email.trim() || !password}>
           {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
         </button>
@@ -417,11 +406,7 @@ function SignIn({ beginLocal, localError }: { beginLocal: () => void; localError
         <p className="muted small">
           Local work stays in this browser. Anyone using this browser profile can open it.
         </p>
-        {localError && (
-          <p className="error small" role="alert">
-            {localError}
-          </p>
-        )}
+        <ErrorText text={localError} />
       </form>
     </AuthLayout>
   );
@@ -461,17 +446,16 @@ function CodeStep({
   const { setSession } = useAuthActions();
   const [recovery, setRecovery] = useState(false);
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useSubmit(
+    () => 'Couldn’t complete sign-in. Check your connection and try again.',
+  );
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || !code.trim()) {
       return;
     }
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       const result = await signInWithCode({ challenge, code });
       if (result.status === 'complete') {
         await setSession(result.tokens);
@@ -483,11 +467,7 @@ function CodeStep({
       }
       setCode('');
       setError(authMessage(result.userError));
-    } catch {
-      setError('Couldn’t complete sign-in. Check your connection and try again.');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   function toggleRecovery() {
@@ -518,11 +498,7 @@ function CodeStep({
           autoFocus
         />
       </label>
-      {error && (
-        <p className="error small" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorText text={error} />
       <button className="button" disabled={busy || !code.trim()}>
         {busy ? 'One moment…' : 'Verify'}
       </button>

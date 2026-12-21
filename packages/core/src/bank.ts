@@ -1,5 +1,4 @@
-import tables from './tax-brackets.json';
-import { estimateTaxes } from './taxes';
+import { estimateTaxes, taxYearFor } from './taxes';
 import { nameKey } from './budget';
 import type { Province } from './profile';
 import type { Employment } from './types';
@@ -338,12 +337,6 @@ export function matchesRule(t: BankTxn, rule: PayRuleMatch) {
     : !isCashDeposit(t) && sourceKey(t) === rule.match.key;
 }
 
-type TaxYear = keyof typeof tables;
-const taxYearFor = (year: number) => {
-  const years = Object.keys(tables).map(Number).sort();
-  return String(years.filter((y) => y <= year).at(-1) ?? years[0]) as TaxYear;
-};
-
 /**
  * The pay before deductions behind a paycheque, from what reached the bank. It
  * assumes the same paycheque all year at the given frequency, which is how
@@ -357,7 +350,7 @@ export function grossUp(
   year = new Date().getFullYear(),
 ) {
   const annualNet = net * paysPerYear;
-  const taxYear = Number(taxYearFor(year));
+  const taxYear = taxYearFor(year);
   const takeHome = (gross: number) => {
     const income = new Map([[taxYear, gross]]);
     const split =

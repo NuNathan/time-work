@@ -6,6 +6,8 @@ import type { DataModel } from './_generated/dataModel';
 import { profileProblem } from '../packages/core/src/profile';
 import { encryptSecret, isEncryptedSecret } from '../packages/core/src/two-factor';
 import { sharedDuplicates } from '../packages/core/src/budget';
+import { budgetOf, listMembers } from './access';
+import { writeRecord } from './records';
 
 const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -59,10 +61,8 @@ export const officePay = migrations.define({
       row.data?.kind === 'other' &&
       row.data.note === 'Biweekly paycheque'
     ) {
-      await ctx.db.patch('extra', row._id, {
-        data: { ...row.data, kind: 'salary' },
-        editedAt: Date.now(),
-        updatedAt: ctx.db.vars.commitTs,
+      await writeRecord(ctx, row.userId, 'extra', row.id, { ...row.data, kind: 'salary' }, {
+        existing: row,
       });
     }
   },
@@ -86,20 +86,10 @@ export const encryptTwoFactorSecrets = migrations.define({
 export const removeSharedDuplicates = migrations.define({
   table: 'households',
   migrateOne: async (ctx, household) => {
-    const shared = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', household._id))
-      .unique();
+    const shared = await budgetOf(ctx, household._id);
     if (!shared) return;
-    const members = await ctx.db
-      .query('members')
-      .withIndex('by_household', (q) => q.eq('householdId', household._id))
-      .take(12);
-    for (const { userId } of members) {
-      const budget = await ctx.db
-        .query('budgets')
-        .withIndex('by_owner', (q) => q.eq('owner', userId))
-        .unique();
+    for (const { userId } of await listMembers(ctx, household._id)) {
+      const budget = await budgetOf(ctx, userId);
       if (!budget) continue;
       const repeats = new Set(
         sharedDuplicates(budget.categories, shared.categories).map((c) => c.id),

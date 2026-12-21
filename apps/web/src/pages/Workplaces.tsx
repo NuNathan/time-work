@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { employmentLabel, employmentOf, employmentTypes } from '@timework/core/employment';
 import { extraLabel } from '@timework/core/extra';
 import { dateLabel, lastDay } from '@timework/core/hours';
 import { groupBy, ledger, total, type Line } from '@timework/core/ledger';
 import { localFields, rateFor, sessionMs } from '@timework/core/time';
 import type { ExtraPay, HoursEntry, Task, Workplace } from '@timework/core/types';
-import { ScopeSelect } from '../App';
+import { ScopeSelect } from '../scope-select';
 import { ColumnChart } from '../charts';
 import { usePersonData, type Person } from '../data';
 import {
@@ -28,7 +28,7 @@ import {
 } from '../format';
 import { archiveChanges } from '../records';
 import { TimerList } from '../timers';
-import { Empty, Icon, PageHead, Stat } from '../ui';
+import { Empty, ErrorText, Icon, PageHead, Panel, Stat } from '../ui';
 import { countsAsPay } from '@timework/core/pay-source';
 import { usePerson, useViewer } from '../viewer';
 
@@ -187,24 +187,17 @@ function List({
       ) : (
         <>
           {active.length > 0 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Active</h2>
-                <span className="muted small">
-                  {active.length === 1 ? '1 workplace' : `${active.length} workplaces`}
-                </span>
-              </div>
+            <Panel
+              title="Active"
+              note={active.length === 1 ? '1 workplace' : `${active.length} workplaces`}
+            >
               {table(active)}
-            </section>
+            </Panel>
           )}
           {archived.length > 0 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Archived</h2>
-                <span className="muted small">Kept for your history and taxes.</span>
-              </div>
+            <Panel title="Archived" note="Kept for your history and taxes.">
               {table(archived)}
-            </section>
+            </Panel>
           )}
         </>
       )}
@@ -294,6 +287,8 @@ function items(w: Workplace, tasks: Task[], now: number): Item[] {
   return out.sort((a, b) => b.day.localeCompare(a.day) || a.order - b.order);
 }
 
+type EditDialog = { kind: 'hours'; entry?: HoursEntry } | { kind: 'extra'; entry?: ExtraPay };
+
 function Detail({
   workplace: w,
   tasks,
@@ -306,12 +301,9 @@ function Detail({
   person: Person;
 }) {
   const { now } = useViewer();
-  const [dialog, setDialog] = useState<
-    | null
-    | { kind: 'edit' | 'delete' | 'clock' }
-    | { kind: 'hours'; entry?: HoursEntry }
-    | { kind: 'extra'; entry?: ExtraPay }
-  >(null);
+  const [dialog, setDialog] = useState<null | { kind: 'edit' | 'delete' | 'clock' } | EditDialog>(
+    null,
+  );
   const [months, setMonths] = useState(2);
   const archiving = useSave();
   const editable = person.isMe;
@@ -333,7 +325,6 @@ function Detail({
   const timers = w.archived
     ? []
     : tasks.filter((t) => t.workplaceId === w.id && t.endedAt === null);
-  const employment = employmentTypes.find((t) => t.value === employmentOf(w))!;
   const thisMonth = monthOf(new Date(now));
   const chartMonths = Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, i - 11));
   const columns = chartMonths.map((m) => ({
@@ -357,7 +348,7 @@ function Detail({
           {running && <span className="pill live-pill">Clocked in</span>}
         </div>
         <p className="muted">
-          {employment.label}
+          {employmentLabel(w)}
           {w.takeHome && ' · take-home pay'}
           {w.payFrom === 'bank' && ' · pay from bank deposits'} · {rateText(w.hourlyRate)}
           {w.weeklyHours ? ` · ${w.weeklyHours} hours a week` : ''}
@@ -380,7 +371,7 @@ function Detail({
             </button>
           </div>
         )}
-        {archiving.error && <p className="error small">{archiving.error}</p>}
+        <ErrorText text={archiving.error} />
       </header>
 
       {w.archived && (
@@ -406,16 +397,17 @@ function Detail({
       </div>
 
       {(canLog || timers.length > 0) && (
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Shifts and tasks</h2>
-            {canLog && (
+        <Panel
+          title="Shifts and tasks"
+          action={
+            canLog && (
               <button className="button small" onClick={() => setDialog({ kind: 'clock' })}>
                 <Icon name="clock" />
                 Clock in
               </button>
-            )}
-          </div>
+            )
+          }
+        >
           {timers.length ? (
             <TimerList tasks={timers} places={[w]} editable={canLog} showPlace={false} />
           ) : (
@@ -423,13 +415,13 @@ function Detail({
               Clock in to time a shift as you work it, or a task you pause and resume.
             </p>
           )}
-        </section>
+        </Panel>
       )}
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Past work</h2>
-          {canLog && (
+      <Panel
+        title="Past work"
+        action={
+          canLog && (
             <div className="row">
               <button
                 className="button secondary small"
@@ -446,8 +438,9 @@ function Detail({
                 Tips or extra pay
               </button>
             </div>
-          )}
-        </div>
+          )
+        }
+      >
         {!list.length ? (
           <p className="muted">
             Nothing logged here yet.
@@ -466,61 +459,15 @@ function Detail({
                     </span>
                   </div>
                   <ul className="work-list">
-                    {byMonth.get(m)!.map((item) => {
-                      const edit = canLog && (item.hoursEntry || item.extra);
-                      return (
-                        <li key={item.key}>
-                          <span className="work-day num">{dayLabel(item.day)}</span>
-                          <span className="grow">
-                            <span className="work-title">
-                              {item.title}
-                              {item.running && <span className="live-dot" aria-hidden="true" />}
-                            </span>
-                            <span className="muted small block">{item.detail}</span>
-                          </span>
-                          <span className="work-hours num muted">
-                            {item.hours ? hours(item.hours) : ''}
-                          </span>
-                          {(item.extra ? countsAsPay(w, item.extra) : countsAsPay(w)) ? (
-                            <span className="work-amount num">{moneyExact(item.amount)}</span>
-                          ) : (
-                            <span
-                              className="work-amount num not-counted"
-                              title="Not counted: this workplace’s pay comes from bank deposits"
-                            >
-                              {moneyExact(item.amount)}
-                              <span className="muted small block">not counted</span>
-                            </span>
-                          )}
-                          <span className="work-action">
-                            {item.task && (
-                              <a
-                                className="button quiet small"
-                                href={`#/tasks/${item.task.id}`}
-                                aria-label={`Open ${item.title}, ${dayLabel(item.day)}`}
-                              >
-                                Open
-                              </a>
-                            )}
-                            {edit && (
-                              <button
-                                className="button quiet small"
-                                aria-label={`Edit ${item.title}, ${dayLabel(item.day)}`}
-                                onClick={() =>
-                                  setDialog(
-                                    item.hoursEntry
-                                      ? { kind: 'hours', entry: item.hoursEntry }
-                                      : { kind: 'extra', entry: item.extra },
-                                  )
-                                }
-                              >
-                                Edit
-                              </button>
-                            )}
-                          </span>
-                        </li>
-                      );
-                    })}
+                    {byMonth.get(m)!.map((item) => (
+                      <WorkItem
+                        key={item.key}
+                        item={item}
+                        w={w}
+                        editable={canLog}
+                        onEdit={(entry) => setDialog(entry)}
+                      />
+                    ))}
                   </ul>
                 </div>
               );
@@ -534,15 +481,12 @@ function Detail({
             )}
           </>
         )}
-      </section>
+      </Panel>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Earnings, last 12 months</h2>
-          <span className="muted small">
-            {money(chartMonths.reduce((a, m) => a + (monthSums.get(m)?.earnings ?? 0), 0))}
-          </span>
-        </div>
+      <Panel
+        title="Earnings, last 12 months"
+        note={money(chartMonths.reduce((a, m) => a + (monthSums.get(m)?.earnings ?? 0), 0))}
+      >
         <ColumnChart
           columns={columns}
           series={[{ key: 'earned', label: 'Earned', color: w.color }]}
@@ -550,59 +494,8 @@ function Detail({
           height={220}
           caption={`Earnings at ${w.name} by month, last 12 months`}
         />
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Settings</h2>
-        </div>
-        <dl className="facts">
-          <div>
-            <dt>How you’re paid</dt>
-            <dd>
-              {employment.label}
-              <span className="muted small block">{employment.note}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>Pay counted from</dt>
-            <dd>
-              {w.payFrom === 'bank' ? 'Bank deposits only' : 'The work you log'}
-              <span className="muted small block">
-                {w.payFrom === 'bank'
-                  ? 'Hours and entries you log are a record. Only deposits matched in Banking, Pay count as income.'
-                  : 'Hours, shifts, tips and other pay you log count as income.'}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt>Pay you record</dt>
-            <dd>
-              {w.takeHome ? 'Take-home, after tax' : 'Before tax'}
-              <span className="muted small block">
-                {w.takeHome
-                  ? 'Already taxed, so it isn’t in the tax estimate.'
-                  : 'Timework estimates the tax on it.'}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt>Hourly rate</dt>
-            <dd>{w.hourlyRate == null ? 'None set' : moneyExact(w.hourlyRate)}</dd>
-          </div>
-          <div>
-            <dt>Usual weekly hours</dt>
-            <dd>{w.weeklyHours ? `${w.weeklyHours} hours` : 'None set'}</dd>
-          </div>
-          <div>
-            <dt>Tips</dt>
-            <dd>{tipsText(w)}</dd>
-          </div>
-          <div>
-            <dt>Added</dt>
-            <dd>{new Date(w.createdAt).toLocaleDateString('en-CA', { dateStyle: 'medium' })}</dd>
-          </div>
-        </dl>
-      </section>
+      </Panel>
+      <WorkplaceSettings w={w} />
 
       {dialog?.kind === 'edit' && <WorkplaceDialog workplace={w} onClose={close} />}
       {dialog?.kind === 'delete' && <DeleteDialog workplace={w} tasks={tasks} onClose={close} />}
@@ -614,5 +507,126 @@ function Detail({
         <ExtraDialog workplace={w} entry={dialog.entry} onClose={close} />
       )}
     </div>
+  );
+}
+
+/** One day's work in the past-work list. */
+function WorkItem({
+  item,
+  w,
+  editable,
+  onEdit,
+}: {
+  item: Item;
+  w: Workplace;
+  editable: boolean;
+  onEdit: (dialog: EditDialog) => void;
+}) {
+  const edit = editable && (item.hoursEntry || item.extra);
+  return (
+    <li>
+      <span className="work-day num">{dayLabel(item.day)}</span>
+      <span className="grow">
+        <span className="work-title">
+          {item.title}
+          {item.running && <span className="live-dot" aria-hidden="true" />}
+        </span>
+        <span className="muted small block">{item.detail}</span>
+      </span>
+      <span className="work-hours num muted">{item.hours ? hours(item.hours) : ''}</span>
+      {(item.extra ? countsAsPay(w, item.extra) : countsAsPay(w)) ? (
+        <span className="work-amount num">{moneyExact(item.amount)}</span>
+      ) : (
+        <span
+          className="work-amount num not-counted"
+          title="Not counted: this workplace’s pay comes from bank deposits"
+        >
+          {moneyExact(item.amount)}
+          <span className="muted small block">not counted</span>
+        </span>
+      )}
+      <span className="work-action">
+        {item.task && (
+          <a
+            className="button quiet small"
+            href={`#/tasks/${item.task.id}`}
+            aria-label={`Open ${item.title}, ${dayLabel(item.day)}`}
+          >
+            Open
+          </a>
+        )}
+        {edit && (
+          <button
+            className="button quiet small"
+            aria-label={`Edit ${item.title}, ${dayLabel(item.day)}`}
+            onClick={() =>
+              onEdit(
+                item.hoursEntry
+                  ? { kind: 'hours', entry: item.hoursEntry }
+                  : { kind: 'extra', entry: item.extra },
+              )
+            }
+          >
+            Edit
+          </button>
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** A term and its value, with an optional note under the value. */
+function Fact({ term, note, children }: { term: string; note?: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{term}</dt>
+      <dd>
+        {children}
+        {note && <span className="muted small block">{note}</span>}
+      </dd>
+    </div>
+  );
+}
+
+function WorkplaceSettings({ w }: { w: Workplace }) {
+  const employment = employmentTypes.find((t) => t.value === employmentOf(w))!;
+  return (
+    <Panel title="Settings">
+      <dl className="facts">
+        <Fact term="How you’re paid" note={employment.note}>
+          {employment.label}
+        </Fact>
+        <Fact
+          term="Pay counted from"
+          note={
+            w.payFrom === 'bank'
+              ? 'Hours and entries you log are a record. Only deposits matched in Banking, Pay count as income.'
+              : 'Hours, shifts, tips and other pay you log count as income.'
+          }
+        >
+          {w.payFrom === 'bank' ? 'Bank deposits only' : 'The work you log'}
+        </Fact>
+        <Fact
+          term="Pay you record"
+          note={
+            w.takeHome
+              ? 'Already taxed, so it isn’t in the tax estimate.'
+              : 'Timework estimates the tax on it.'
+          }
+        >
+          {w.takeHome ? 'Take-home, after tax' : 'Before tax'}
+        </Fact>
+        <Fact term="Hourly rate">
+          {w.hourlyRate == null ? 'None set' : moneyExact(w.hourlyRate)}
+        </Fact>
+        <Fact term="Usual weekly hours">
+          {w.weeklyHours ? `${w.weeklyHours} hours` : 'None set'}
+        </Fact>
+        <Fact term="Tips">{tipsText(w)}</Fact>
+        <Fact term="Added">
+          {new Date(w.createdAt).toLocaleDateString('en-CA', { dateStyle: 'medium' })}
+        </Fact>
+      </dl>
+    </Panel>
   );
 }

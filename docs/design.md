@@ -216,6 +216,14 @@ adds household and budget views. It shares the phone app's palette and Manrope, 
 [styles.css](../apps/web/src/styles.css). Keep both in step with
 [the theme](../apps/mobile/constants/theme.ts).
 
+- **Building blocks.** Use the pieces in [ui.tsx](../apps/web/src/ui.tsx)
+  rather than writing their markup: `Panel` for a section with a heading,
+  `Field` for a labelled control, `ErrorText` for an error and `Stat` for a
+  figure. Run requests with `useSubmit` from
+  [submit.ts](../apps/web/src/submit.ts), which handles the busy state and
+  error message. Ask before anything that can't be undone with
+  `ConfirmDialog` from [dialogs](../apps/web/src/dialogs/index.ts), not the
+  browser's `confirm()`.
 - **Layout.** A night-colored rail with the pages, and one filter row above
   the content it scopes (whose numbers, which period). Below 860px the rail
   becomes a top bar.

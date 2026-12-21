@@ -10,8 +10,8 @@ import type { MemberIncome, Split } from '../budget-data';
 import { Dialog } from '../dialogs';
 import { money, moneyExact } from '../format';
 import { Tabs } from '../ui';
+import { firstName } from '@timework/core/profile';
 
-const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
 /** Each member's whole percent of an item under a split. */
 export function percentsFor(split: AnySplit | undefined, members: MemberIncome[]) {

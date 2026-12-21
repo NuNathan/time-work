@@ -34,6 +34,7 @@ type Env = {
   readonly PLAID_CLIENT_ID: string | undefined;
   readonly PLAID_ENV: "sandbox" | "production" | undefined;
   readonly PLAID_SECRET: string | undefined;
+  readonly SIGNUP_EMAILS: string | undefined;
   readonly TWO_FACTOR_KEY: string;
 };
 

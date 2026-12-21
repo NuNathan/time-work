@@ -10,12 +10,12 @@ import {
 } from '@timework/core/time';
 import type { Task as TaskRecord, Workplace } from '@timework/core/types';
 import { usePersonData } from '../data';
-import { ConfirmDialog, RateDialog, SessionDialog, useSave } from '../dialogs';
+import { ConfirmDialog, RateDialog, SessionDialog, useApply, useSave } from '../dialogs';
 import { moneyExact } from '../format';
 import { useSecond } from '../live';
 import { deleteSessionChange, endChange } from '../records';
 import { TimerButton } from '../timers';
-import { Empty, Icon } from '../ui';
+import { Empty, ErrorText, Icon, Panel } from '../ui';
 import { usePerson } from '../viewer';
 
 // One shift history or task: its clock, its rate, and every session, which
@@ -66,6 +66,7 @@ function Detail({
     null | { kind: 'rate' | 'end' } | { kind: 'session'; index?: number }
   >(null);
   const remove = useSave();
+  const { apply, describe } = useApply();
   const [deleting, setDeleting] = useState<number | null>(null);
   const close = () => setDialog(null);
   const shift = task.kind === 'shift';
@@ -127,13 +128,15 @@ function Detail({
         </div>
       </section>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2>
+      <Panel
+        title={
+          <>
             {shift ? 'Shift history' : 'Time log'}{' '}
             <span className="muted small">({task.timeLogs.length})</span>
-          </h2>
-          {canEdit && (
+          </>
+        }
+        action={
+          canEdit && (
             <button
               className="button secondary small"
               onClick={() => setDialog({ kind: 'session' })}
@@ -141,8 +144,9 @@ function Detail({
               <Icon name="plus" />
               {shift ? 'Log a past shift' : 'Add a session'}
             </button>
-          )}
-        </div>
+          )
+        }
+      >
         {!sessions.length ? (
           <p className="muted">
             {shift ? 'Clock in or log a past shift to start the history.' : 'No time recorded yet.'}
@@ -206,8 +210,8 @@ function Detail({
             })}
           </ul>
         )}
-        {remove.error && <p className="error small">{remove.error}</p>}
-      </section>
+        <ErrorText text={remove.error} />
+      </Panel>
 
       {canEdit && !(shift && running) && (
         <div>
@@ -225,7 +229,8 @@ function Detail({
         <ConfirmDialog
           title={shift ? 'Stop tracking shifts?' : 'End this task?'}
           action={shift ? 'Stop tracking' : 'End task'}
-          changes={() => endChange(task)}
+          onConfirm={() => apply(endChange(task))}
+          describe={describe}
           onClose={close}
         >
           <p>

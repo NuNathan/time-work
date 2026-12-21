@@ -8,8 +8,10 @@
  * @module
  */
 
+import type * as access from "../access.js";
 import type * as account from "../account.js";
 import type * as auth from "../auth.js";
+import type * as authMessage from "../authMessage.js";
 import type * as bank from "../bank.js";
 import type * as bankData from "../bankData.js";
 import type * as bankStore from "../bankStore.js";
@@ -22,6 +24,7 @@ import type * as http from "../http.js";
 import type * as migrations from "../migrations.js";
 import type * as plaid from "../plaid.js";
 import type * as plans from "../plans.js";
+import type * as records from "../records.js";
 import type * as sync from "../sync.js";
 import type * as twoFactor from "../twoFactor.js";
 import type * as users from "../users.js";
@@ -33,8 +36,10 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  access: typeof access;
   account: typeof account;
   auth: typeof auth;
+  authMessage: typeof authMessage;
   bank: typeof bank;
   bankData: typeof bankData;
   bankStore: typeof bankStore;
@@ -47,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   migrations: typeof migrations;
   plaid: typeof plaid;
   plans: typeof plans;
+  records: typeof records;
   sync: typeof sync;
   twoFactor: typeof twoFactor;
   users: typeof users;

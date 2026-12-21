@@ -49,14 +49,3 @@ export const type = {
 } satisfies Record<string, TextStyle>;
 
 export { workplaceColors } from '@timework/core/colors';
-
-// Compatibility for the unused Expo starter components.
-const legacy = {
-  text: color.ink,
-  background: color.canvas,
-  tint: color.violet,
-  icon: color.slate,
-  tabIconDefault: color.slate,
-  tabIconSelected: color.violet,
-};
-export const Colors = { light: legacy, dark: legacy };

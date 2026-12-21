@@ -1,61 +1,66 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation } from 'convex/react';
+import { useMutation, useQuery } from 'convex/react';
 import { ConvexError } from 'convex/values';
 import { api } from '@backend/_generated/api';
-import type { Id } from '@backend/_generated/dataModel';
-import { Icon, PageHead } from '../ui';
+import { ErrorText, Field, Icon, PageHead } from '../ui';
 import { useViewer } from '../viewer';
+import { useSubmit } from '../submit';
+import { ConfirmDialog } from '../dialogs';
+import type { Id } from '@backend/_generated/dataModel';
 import { HouseholdTaxSection } from '../household-tax';
 
-const reason = (e: unknown) =>
-  e instanceof ConvexError
-    ? String(e.data)
-    : 'Couldn’t reach the server. Check your connection and try again.';
-
-function useAction<A extends unknown[]>(run: (...args: A) => Promise<unknown>) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function go(...args: A) {
-    setBusy(true);
-    setError('');
-    try {
-      await run(...args);
-      return true;
-    } catch (e) {
-      setError(reason(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  return { busy, error, go };
+/** Shown while the person waits for a household's owner to let them in. */
+function Waiting({ householdName }: { householdName: string }) {
+  const cancel = useMutation(api.households.cancelRequest);
+  const cancelling = useSubmit();
+  return (
+    <section className="panel">
+      <h2>Waiting to join {householdName}</h2>
+      <p className="muted">
+        The person who runs {householdName} needs to approve your request. You’ll join as soon as
+        they do.
+      </p>
+      <ErrorText text={cancelling.error} />
+      <div>
+        <button
+          className="button secondary"
+          disabled={cancelling.busy}
+          onClick={() => void cancelling.run(() => cancel({}))}
+        >
+          Cancel request
+        </button>
+      </div>
+    </section>
+  );
 }
 
 function Start() {
   const create = useMutation(api.households.create);
   const join = useMutation(api.households.join);
+  const pending = useQuery(api.households.pending);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const creating = useAction((n: string) => create({ name: n }));
-  const joining = useAction((c: string) => join({ code: c }));
+  const creating = useSubmit();
+  const joining = useSubmit();
+  if (pending === undefined) return null;
+  if (pending) return <Waiting householdName={pending.householdName} />;
   return (
     <div className="split">
       <form
         className="panel"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          void creating.go(name);
+          void creating.run(() => create({ name }));
         }}
       >
         <h2>Start a household</h2>
         <p className="muted">
           You’ll get an invite code to share with the people you live with or plan money with.
         </p>
-        <label className="field">
-          Household name
+        <Field label="Household name">
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
-        </label>
-        {creating.error && <p className="error small">{creating.error}</p>}
+        </Field>
+        <ErrorText text={creating.error} />
         <div>
           <button className="button" disabled={creating.busy || !name.trim()}>
             Create household
@@ -66,13 +71,19 @@ function Start() {
         className="panel"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          void joining.go(code);
+          void joining.run(async () => {
+            const result = await join({ code });
+            if (!result.ok) throw new ConvexError(result.error);
+            setCode('');
+          });
         }}
       >
         <h2>Join with a code</h2>
-        <p className="muted">Ask someone in the household for their invite code.</p>
-        <label className="field">
-          Invite code
+        <p className="muted">
+          Ask someone in the household for their invite code. The person who runs the household
+          approves you before you can see anything.
+        </p>
+        <Field label="Invite code">
           <input
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
@@ -80,11 +91,11 @@ function Start() {
             spellCheck={false}
             maxLength={12}
           />
-        </label>
-        {joining.error && <p className="error small">{joining.error}</p>}
+        </Field>
+        <ErrorText text={joining.error} />
         <div>
           <button className="button secondary" disabled={joining.busy || !code.trim()}>
-            Join household
+            Ask to join
           </button>
         </div>
       </form>
@@ -98,12 +109,16 @@ export function HouseholdPage() {
   const resetCode = useMutation(api.households.resetCode);
   const remove = useMutation(api.households.removeMember);
   const leave = useMutation(api.households.leave);
+  const approve = useMutation(api.households.approve);
+  const decline = useMutation(api.households.decline);
+  const answering = useSubmit();
   const [name, setName] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const renaming = useAction((n: string) => rename({ name: n }));
-  const resetting = useAction(() => resetCode({}));
-  const removing = useAction((userId: Id<'users'>) => remove({ userId }));
-  const leaving = useAction(() => leave({}));
+  const renaming = useSubmit();
+  const resetting = useSubmit();
+  const [confirming, setConfirming] = useState<
+    { kind: 'leave' } | { kind: 'remove'; userId: Id<'users'>; name: string } | null
+  >(null);
 
   return (
     <div className="page">
@@ -124,18 +139,17 @@ export function HouseholdPage() {
                   className="row"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (await renaming.go(name)) setName(null);
+                    if (await renaming.run(() => rename({ name }))) setName(null);
                   }}
                 >
-                  <label className="field">
-                    Household name
+                  <Field label="Household name">
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       maxLength={40}
                       autoFocus
                     />
-                  </label>
+                  </Field>
                   <button className="button small" disabled={renaming.busy || !name.trim()}>
                     Save name
                   </button>
@@ -154,7 +168,7 @@ export function HouseholdPage() {
                 </button>
               )}
             </div>
-            {renaming.error && <p className="error small">{renaming.error}</p>}
+            <ErrorText text={renaming.error} />
             <div style={{ display: 'grid', gap: 6 }}>
               <span className="muted small">Invite code</span>
               <div className="row">
@@ -176,21 +190,59 @@ export function HouseholdPage() {
                   </span>
                 )}
               </div>
-              <p className="muted small">Anyone with this code can join until it’s replaced.</p>
+              <p className="muted small">
+                {household.isOwner
+                  ? 'Anyone with this code can ask to join. You approve each person before they see anything.'
+                  : 'Anyone with this code can ask to join. The person who runs the household approves each one.'}
+              </p>
               {household.isOwner && (
                 <div>
                   <button
                     className="button secondary small"
                     disabled={resetting.busy}
-                    onClick={() => void resetting.go()}
+                    onClick={() => void resetting.run(() => resetCode({}))}
                   >
                     Replace code
                   </button>
                 </div>
               )}
-              {resetting.error && <p className="error small">{resetting.error}</p>}
+              <ErrorText text={resetting.error} />
             </div>
           </section>
+
+          {household.requests.length > 0 && (
+            <section className="panel">
+              <h2>Asking to join</h2>
+              <p className="muted">
+                Once you approve someone, they see everyone’s hours, pay and tax estimates, and
+                share the budget. Only approve people you know.
+              </p>
+              <div className="list">
+                {household.requests.map((r) => (
+                  <div key={r.userId}>
+                    <span className="grow">
+                      <b>{r.fullName}</b>
+                    </span>
+                    <button
+                      className="button small"
+                      disabled={answering.busy}
+                      onClick={() => void answering.run(() => approve({ userId: r.userId }))}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      className="button quiet small"
+                      disabled={answering.busy}
+                      onClick={() => void answering.run(() => decline({ userId: r.userId }))}
+                    >
+                      Decline
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <ErrorText text={answering.error} />
+            </section>
+          )}
 
           <section className="panel">
             <h2>Members</h2>
@@ -205,13 +257,13 @@ export function HouseholdPage() {
                   {household.isOwner && !m.isMe && (
                     <button
                       className="button quiet small"
-                      disabled={removing.busy}
-                      onClick={() => {
-                        if (
-                          confirm(`Remove ${m.fullName ?? 'this member'} from ${household.name}?`)
-                        )
-                          void removing.go(m.userId);
-                      }}
+                      onClick={() =>
+                        setConfirming({
+                          kind: 'remove',
+                          userId: m.userId,
+                          name: m.fullName ?? 'this member',
+                        })
+                      }
                     >
                       Remove
                     </button>
@@ -219,7 +271,6 @@ export function HouseholdPage() {
                 </div>
               ))}
             </div>
-            {removing.error && <p className="error small">{removing.error}</p>}
           </section>
 
           {household.members.length > 1 && <HouseholdTaxSection />}
@@ -234,19 +285,32 @@ export function HouseholdPage() {
                   ? ' The next longest-standing member takes over the household.'
                   : ''}
             </p>
-            {leaving.error && <p className="error small">{leaving.error}</p>}
             <div>
-              <button
-                className="button danger"
-                disabled={leaving.busy}
-                onClick={() => {
-                  if (confirm(`Leave ${household.name}?`)) void leaving.go();
-                }}
-              >
+              <button className="button danger" onClick={() => setConfirming({ kind: 'leave' })}>
                 Leave household
               </button>
             </div>
           </section>
+          {confirming?.kind === 'remove' && (
+            <ConfirmDialog
+              title={`Remove ${confirming.name}?`}
+              action="Remove"
+              onConfirm={() => remove({ userId: confirming.userId })}
+              onClose={() => setConfirming(null)}
+            >
+              <p>They leave {household.name} and stop seeing everyone’s hours and pay.</p>
+            </ConfirmDialog>
+          )}
+          {confirming?.kind === 'leave' && (
+            <ConfirmDialog
+              title={`Leave ${household.name}?`}
+              action="Leave"
+              onConfirm={() => leave({})}
+              onClose={() => setConfirming(null)}
+            >
+              <p>The others stop seeing your hours and pay.</p>
+            </ConfirmDialog>
+          )}
         </>
       )}
     </div>

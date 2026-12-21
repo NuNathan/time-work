@@ -5,10 +5,10 @@ import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
 import { goalPlan } from '@timework/core/bank';
 import { accountLabel, useToday } from '../bank-data';
-import { Dialog } from '../dialogs';
+import { ConfirmDialog, Dialog } from '../dialogs';
 import { dayLabel, money, moneyExact, parseMoney, percent } from '../format';
-import { reason } from '../records';
-import { Empty, Icon, Tabs } from '../ui';
+import { useSubmit } from '../submit';
+import { Empty, ErrorText, Field, Icon, Panel, Tabs } from '../ui';
 import { useViewer } from '../viewer';
 
 type Goal = FunctionReturnType<typeof api.goals.list>[number];
@@ -28,8 +28,8 @@ export function Goals({ balancesOn }: { balancesOn: boolean }) {
       {!goals.length ? (
         <Empty title="Set a savings goal">
           <p className="muted">
-            Pick a target, like an emergency fund or a trip, and a date or a monthly amount. Link the
-            account you’re saving in and Timework follows its balance.
+            Pick a target, like an emergency fund or a trip, and a date or a monthly amount. Link
+            the account you’re saving in and Timework follows its balance.
           </p>
           <button className="button" onClick={() => setEditing('new')}>
             <Icon name="plus" size={16} /> New goal
@@ -65,21 +65,24 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
   const { household } = useViewer();
   const addToBudget = useMutation(api.goals.addToBudget);
   const remove = useMutation(api.goals.remove);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
+  const [deleting, setDeleting] = useState(false);
   const plan = goalPlan(goal, today);
   // Once added, the button only comes back if the goal now needs a different amount.
   const inBudget = goal.inBudget;
   const wanted = Math.ceil(plan.monthly);
   // The amount needed drifts as days pass, so small gaps aren't worth a change.
-  const behind =
-    inBudget !== null && !plan.done && wanted - inBudget > Math.max(5, wanted * 0.05);
+  const behind = inBudget !== null && !plan.done && wanted - inBudget > Math.max(5, wanted * 0.05);
   return (
-    <section className="panel goal">
-      <div className="panel-head">
-        <h2>{goal.name}</h2>
-        <span className="pill">{goal.scope === 'household' ? (household?.name ?? 'Household') : 'Mine'}</span>
-      </div>
+    <Panel
+      title={goal.name}
+      action={
+        <span className="pill">
+          {goal.scope === 'household' ? (household?.name ?? 'Household') : 'Mine'}
+        </span>
+      }
+      className="goal"
+    >
       <div className="goal-figures num">
         <strong>{money(goal.saved)}</strong>
         <span className="muted">of {money(goal.target)}</span>
@@ -97,7 +100,10 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
             : plan.finishDay
               ? ` to reach it in ${monthYear(plan.finishDay)}.`
               : '.'}
-          {goal.targetDay && plan.monthsLeft !== null && plan.monthsLeft < 1 && ' The date is close, so the rest is due now.'}
+          {goal.targetDay &&
+            plan.monthsLeft !== null &&
+            plan.monthsLeft < 1 &&
+            ' The date is close, so the rest is due now.'}
         </p>
       ) : (
         <p className="muted">Add a target date or a monthly amount to plan it.</p>
@@ -107,7 +113,11 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
           {plan.pace > 0
             ? `You’ve saved about ${money(plan.pace)} a month since setting it`
             : 'Nothing added since setting it'}
-          {plan.onTrack === true ? ', which is on track.' : plan.onTrack === false ? ', behind the plan.' : '.'}
+          {plan.onTrack === true
+            ? ', which is on track.'
+            : plan.onTrack === false
+              ? ', behind the plan.'
+              : '.'}
         </p>
       )}
       {goal.accounts.length > 0 ? (
@@ -131,40 +141,39 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
           {behind && `, ${money(wanted - inBudget)} short of what the goal needs now`}
         </p>
       )}
-      {error && <p className="error small">{error}</p>}
+      <ErrorText text={error} />
       <div className="row">
         {!plan.done && plan.monthly > 0 && (inBudget === null || behind) && (
           <button
             className="button small"
             disabled={busy}
-            onClick={async () => {
-              setError('');
-              setBusy(true);
-              try {
-                await addToBudget({ id: goal.id, today });
-              } catch (e) {
-                setError(reason(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
+            onClick={() => void run(() => addToBudget({ id: goal.id, today }))}
           >
-            {busy ? 'Adding…' : inBudget === null ? 'Add to budget' : `Change budget to ${money(wanted)} a month`}
+            {busy
+              ? 'Adding…'
+              : inBudget === null
+                ? 'Add to budget'
+                : `Change budget to ${money(wanted)} a month`}
           </button>
         )}
         <button className="button quiet small" onClick={onEdit}>
           <Icon name="edit" size={15} /> Edit
         </button>
-        <button
-          className="button quiet small"
-          onClick={() => {
-            if (confirm(`Delete the goal “${goal.name}”?`)) void remove({ id: goal.id });
-          }}
-        >
+        <button className="button quiet small" onClick={() => setDeleting(true)}>
           Delete
         </button>
       </div>
-    </section>
+      {deleting && (
+        <ConfirmDialog
+          title="Delete this goal?"
+          action="Delete"
+          onConfirm={() => remove({ id: goal.id })}
+          onClose={() => setDeleting(false)}
+        >
+          <p>“{goal.name}” and its progress are deleted. Budget lines it added stay.</p>
+        </ConfirmDialog>
+      )}
+    </Panel>
   );
 }
 
@@ -185,15 +194,16 @@ function GoalDialog({
   const [scope, setScope] = useState<'me' | 'household'>(goal?.scope ?? 'me');
   const [name, setName] = useState(goal?.name ?? '');
   const [target, setTarget] = useState(goal ? String(goal.target) : '');
-  const [by, setBy] = useState<'date' | 'monthly'>(goal?.monthly != null && !goal.targetDay ? 'monthly' : 'date');
+  const [by, setBy] = useState<'date' | 'monthly'>(
+    goal?.monthly != null && !goal.targetDay ? 'monthly' : 'date',
+  );
   const [targetDay, setTargetDay] = useState(goal?.targetDay ?? '');
   const [monthly, setMonthly] = useState(goal?.monthly != null ? String(goal.monthly) : '');
   const [linked, setLinked] = useState<Set<Id<'bankAccounts'>>>(
     new Set(goal?.accounts.filter((a) => a.mine).map((a) => a.id) ?? []),
   );
   const [saved, setSaved] = useState(goal && !goal.accounts.length ? String(goal.saved) : '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
   const othersLinked = goal?.accounts.filter((a) => !a.mine) ?? [];
   const useAccounts = linked.size > 0 || othersLinked.length > 0;
   const targetValue = parseMoney(target);
@@ -208,9 +218,7 @@ function GoalDialog({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!valid) return;
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       await save({
         ...(goal ? { id: goal.id } : {}),
         scope,
@@ -223,11 +231,7 @@ function GoalDialog({
         today,
       });
       onClose();
-    } catch (err) {
-      setError(reason(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -244,8 +248,7 @@ function GoalDialog({
             ]}
           />
         )}
-        <label className="field">
-          Name
+        <Field label="Name">
           <input
             value={name}
             maxLength={40}
@@ -253,16 +256,15 @@ function GoalDialog({
             onChange={(e) => setName(e.target.value)}
             autoFocus
           />
-        </label>
-        <label className="field">
-          Target
+        </Field>
+        <Field label="Target">
           <input
             inputMode="decimal"
             value={target}
             placeholder="$10,000"
             onChange={(e) => setTarget(e.target.value)}
           />
-        </label>
+        </Field>
         <fieldset className="choices compact">
           <legend>Plan it by</legend>
           <label className="choice">
@@ -275,25 +277,23 @@ function GoalDialog({
           </label>
         </fieldset>
         {by === 'date' ? (
-          <label className="field">
-            Reach it by
+          <Field label="Reach it by">
             <input
               type="date"
               value={targetDay}
               min={today}
               onChange={(e) => setTargetDay(e.target.value)}
             />
-          </label>
+          </Field>
         ) : (
-          <label className="field">
-            Each month
+          <Field label="Each month">
             <input
               inputMode="decimal"
               value={monthly}
               placeholder="$250"
               onChange={(e) => setMonthly(e.target.value)}
             />
-          </label>
+          </Field>
         )}
         {balancesOn && savings.length > 0 && (
           <fieldset className="choices compact">
@@ -332,8 +332,7 @@ function GoalDialog({
           </p>
         )}
         {!useAccounts && (
-          <label className="field">
-            Saved so far
+          <Field label="Saved so far">
             <input
               inputMode="decimal"
               value={saved}
@@ -341,15 +340,13 @@ function GoalDialog({
               onChange={(e) => setSaved(e.target.value)}
             />
             {!balancesOn && (
-              <span className="muted small">Turn on balances in Settings to follow an account instead.</span>
+              <span className="muted small">
+                Turn on balances in Settings to follow an account instead.
+              </span>
             )}
-          </label>
+          </Field>
         )}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
+        <ErrorText text={error} />
         <div className="dialog-actions">
           <span className="grow" />
           <button type="button" className="button quiet" onClick={onClose}>

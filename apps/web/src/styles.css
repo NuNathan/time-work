@@ -160,6 +160,17 @@ p {
 .nav a[aria-current='page'] svg {
   color: var(--sun);
 }
+.nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sun);
+  color: var(--night);
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
 .nav-group {
   margin: 14px 12px 4px;
   font-size: 11px;
@@ -1493,4 +1504,15 @@ li.click-row {
   .stat .value {
     font-size: 20px;
   }
+}
+
+/* Wraps the monthly plan so it can be made read-only while someone else edits shared costs. */
+.lock-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.lock-fieldset:disabled {
+  opacity: 0.7;
 }

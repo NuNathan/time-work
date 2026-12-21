@@ -1,10 +1,11 @@
 import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
 import { internal } from './_generated/api';
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import { mutation, query, type MutationCtx } from './_generated/server';
 import { syncTables, tables, type SyncData, type SyncTable } from './schema';
-import { canView } from './households';
+import { canView, requireUser } from './access';
+import { findRecord, writeRecord } from './records';
+import { recordProblem, resolvePush, type Stored } from '../packages/core/src/sync';
 
 // A push holds at most MAX_PUSH records, and a pull page at most PAGE per table.
 // Records written by one push share a commit timestamp, so keeping MAX_PUSH
@@ -31,54 +32,49 @@ const cursorValidator = v.object({
   extra: v.int64(),
 });
 
-async function requireUser(ctx: QueryCtx) {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new ConvexError('Sign in to sync your data.');
-  return userId;
-}
-
-function findRecord(ctx: QueryCtx, userId: Id<'users'>, table: SyncTable, id: string) {
-  return ctx.db
-    .query(table)
-    .withIndex('by_user_record', (q) => q.eq('userId', userId).eq('id', id))
-    .unique();
-}
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * Saves a device's changes. When the server already holds a newer edit of a
- * record, that record is left alone and returned so the device can adopt it.
+ * record, that record is left alone and returned in `rejected` so the device
+ * can adopt it. Shift histories and tasks changed on two devices are merged
+ * instead, keeping every session; when the result differs from what was sent
+ * it comes back in `merged`. A record that fails the checks in recordProblem
+ * is rejected the same way, with the server's copy or null.
  */
 export const push = mutation({
   args: { changes: v.array(changeValidator) },
-  returns: v.object({ rejected: v.array(changeValidator) }),
+  returns: v.object({ rejected: v.array(changeValidator), merged: v.array(changeValidator) }),
   handler: async (ctx: MutationCtx, { changes }) => {
     const userId = await requireUser(ctx);
     if (changes.length > MAX_PUSH) throw new ConvexError('Too many changes in one sync.');
     const rejected: Change[] = [];
+    const merged: Change[] = [];
     for (const c of changes as Change[]) {
       const existing = await findRecord(ctx, userId, c.table, c.id);
-      if (existing && existing.editedAt > c.editedAt) {
-        rejected.push({
-          table: c.table,
-          id: c.id,
-          editedAt: existing.editedAt,
-          data: existing.data,
-        } as Change);
+      const stored = existing && { editedAt: existing.editedAt, data: existing.data };
+      const serverCopy = {
+        table: c.table,
+        id: c.id,
+        editedAt: existing?.editedAt ?? c.editedAt,
+        data: existing?.data ?? null,
+      } as Change;
+      if (recordProblem(c)) {
+        rejected.push(serverCopy);
         continue;
       }
+      const outcome = resolvePush(stored as Stored | null, c);
+      if (outcome.kind === 'skip') continue;
+      if (outcome.kind === 'reject') {
+        rejected.push(serverCopy);
+        continue;
+      }
+      const { editedAt, data } = outcome;
+      if (outcome.reply) merged.push({ table: c.table, id: c.id, editedAt, data } as Change);
+      await writeRecord(ctx, userId, c.table, c.id, data as never, { editedAt, existing });
       if (existing) {
-        if (same(existing.data, c.data)) continue;
-        await ctx.db.patch(c.table, existing._id, {
-          data: c.data,
-          editedAt: c.editedAt,
-          updatedAt: ctx.db.vars.commitTs,
-        } as never);
         // Pay added from bank deposits depends on these; redo it to match.
-        if (c.table === 'workplaces' && existing.data && c.data) {
+        if (c.table === 'workplaces' && existing.data && data) {
           const before = existing.data as SyncData['workplaces'];
-          const after = c.data as SyncData['workplaces'];
+          const after = data as SyncData['workplaces'];
           if (
             !!before.takeHome !== !!after.takeHome ||
             (before.employment ?? 'employee') !== (after.employment ?? 'employee')
@@ -88,17 +84,9 @@ export const push = mutation({
               workplaceId: c.id,
             });
         }
-      } else if (c.data !== null) {
-        await ctx.db.insert(c.table, {
-          userId,
-          id: c.id,
-          editedAt: c.editedAt,
-          data: c.data,
-          updatedAt: ctx.db.vars.commitTs,
-        } as never);
       }
     }
-    return { rejected };
+    return { rejected, merged };
   },
 });
 

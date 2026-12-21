@@ -4,51 +4,13 @@ import { View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useMutation, useQuery } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
-import type { FunctionReturnType } from 'convex/server';
 import { api } from '@backend/_generated/api';
+import { authMessage } from '@backend/authMessage';
 import { color as c, space as s } from '@/constants/theme';
 import { countPending } from '@/store/sync-engine';
 import { leaveAccount } from '@/store/mode';
 import { Button, Copy, Field, Panel, Sheet, Options, confirmAction, ui } from './ui';
 import { syncAvailable, useMode, useSyncStatus } from './sync';
-
-type Failure<F> = Extract<F, { status: 'error' }> extends { userError: infer E } ? E : never;
-type AuthError =
-  | Failure<FunctionReturnType<typeof api.auth.signUp>>
-  | Failure<FunctionReturnType<typeof api.auth.signIn>>
-  | Failure<FunctionReturnType<typeof api.auth.signInWithCode>>;
-
-function message(error: AuthError): string {
-  switch (error.error) {
-    case 'INVALID_CREDENTIALS':
-    case 'USER_NOT_FOUND':
-      return 'That email and password don’t match an account.';
-    case 'USERNAME_TAKEN':
-      return 'This email is already registered. Try signing in.';
-    case 'USERNAME_TOO_SHORT':
-    case 'USERNAME_TOO_LONG':
-    case 'USERNAME_HAS_SURROUNDING_WHITESPACE':
-    case 'USERNAME_HAS_INVALID_CHARACTERS':
-      return 'Enter a valid email address using up to 100 characters.';
-    case 'PASSWORD_TOO_SHORT':
-      return `Use at least ${error.minimumLength} characters for your password.`;
-    case 'PASSWORD_TOO_LONG':
-      return `Use at most ${error.maximumLength} characters for your password.`;
-    case 'PASSWORD_HAS_SURROUNDING_WHITESPACE':
-      return 'Remove the spaces before or after your password.';
-    case 'PASSWORD_TOO_COMMON':
-      return 'That password is too common. Choose a less predictable one.';
-    case 'WRONG_CODE':
-      return 'That code didn’t work. Enter the current code from your authenticator app, or a recovery code.';
-    case 'EXPIRED':
-      return 'Sign-in timed out. Enter your password again.';
-    case 'RATE_LIMITED':
-      return `Too many attempts. Try again in ${Math.ceil(error.retryAfterMs / 1000)} seconds.`;
-    default:
-      error satisfies never;
-      return 'Something went wrong. Try again.';
-  }
-}
 
 /**
  * Create an account or sign in. Once the session starts, the sync bridge makes
@@ -102,7 +64,7 @@ export function AuthSheet({ mode, onClose }: { mode: 'up' | 'in'; onClose: () =>
         mode === 'up'
           ? await signUp({ email: address, password, fullName, province })
           : await signIn({ email: address, password });
-      if (result.status === 'error') return setError(message(result.userError));
+      if (result.status === 'error') return setError(authMessage(result.userError));
       if (result.status === 'needsCode') {
         setChallenge(result.challenge);
         return;
@@ -245,11 +207,11 @@ function CodeSheet({
         return;
       }
       if (result.userError.error === 'EXPIRED') {
-        onRestart(message(result.userError));
+        onRestart(authMessage(result.userError));
         return;
       }
       setCode('');
-      setError(message(result.userError));
+      setError(authMessage(result.userError));
     } catch {
       setError('Couldn’t complete sign-in. Check your connection and try again.');
     } finally {

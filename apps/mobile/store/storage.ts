@@ -17,6 +17,11 @@ import {
   toggle,
   changeRate,
   isRunning,
+  addSession,
+  editSession,
+  removeSession,
+  historyFull,
+  continueHistory,
 } from '@timework/core/time';
 export { getElapsedMs, formatDuration, isRunning } from '@timework/core/time';
 
@@ -210,14 +215,36 @@ function editTask(id: string, edit: (task: Task) => void) {
   });
 }
 
+/**
+ * Starts or stops a timer. Clocking in to a full shift history closes it and
+ * starts the next one (see SHIFT_HISTORY_LIMIT), which is returned.
+ */
 export function toggleTimer(id: string, expectedRunning: boolean, pressedAt: number) {
-  return editTask(id, (task) => {
-    if (expectedRunning === isRunning(task)) toggle(task, pressedAt);
+  return write(async () => {
+    const tasks = await getTasks();
+    const task = tasks.find((t) => t.id === id);
+    if (!task) return null;
+    if (expectedRunning !== isRunning(task)) return task;
+    let target = task;
+    if (!expectedRunning && task.endedAt === null && historyFull(task)) {
+      target = continueHistory(task, newId(), pressedAt);
+      tasks.push(target);
+    }
+    toggle(target, pressedAt);
+    await saveTasks(tasks);
+    return target;
   });
 }
 
+/**
+ * Adds or changes a session entered by hand. A new session for a full shift
+ * history goes into the next one.
+ */
 export function saveSession(id: string, session: TimeLog, index?: number) {
-  return editTask(id, (task) => {
+  return write(async () => {
+    const tasks = await getTasks();
+    let task = tasks.find((t) => t.id === id);
+    if (!task) return null;
     if (
       session.stoppedAt == null ||
       !Number.isSafeInteger(session.startedAt) ||
@@ -229,19 +256,25 @@ export function saveSession(id: string, session: TimeLog, index?: number) {
       throw Error('Check the session dates and duration.');
     if (index === undefined) {
       if (task.endedAt !== null) throw Error('This shift history or task has ended.');
-      task.timeLogs.push({ ...session, manual: true });
+      if (historyFull(task) && !isRunning(task)) {
+        task = continueHistory(task, newId(), Date.now());
+        tasks.push(task);
+      }
+      addSession(task, session);
     } else {
       const current = task.timeLogs[index];
       if (!current || current.stoppedAt === null)
         throw Error('Pause the session before editing it.');
-      task.timeLogs[index] = { ...current, ...session };
+      editSession(task, index, session);
     }
+    await saveTasks(tasks);
+    return task;
   });
 }
 
 export function deleteSession(id: string, index: number) {
   return editTask(id, (task) => {
-    if (task.timeLogs[index]?.stoppedAt != null) task.timeLogs.splice(index, 1);
+    if (task.timeLogs[index]?.stoppedAt != null) removeSession(task, index);
   });
 }
 

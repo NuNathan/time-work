@@ -3,13 +3,14 @@ import { useMutation, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
-import tables from '@timework/core/tax-brackets.json';
 import { inRange } from '@timework/core/ledger';
-import { estimateTaxes } from '@timework/core/taxes';
+import { estimateTaxes, taxTable } from '@timework/core/taxes';
 import { useLedgers } from './data';
 import { money, monthLong, monthOf, shiftMonth } from './format';
-import { reason } from './records';
+import { useSubmit } from './submit';
 import { useViewer } from './viewer';
+import { firstName } from '@timework/core/profile';
+import { ErrorText, Field, Panel } from './ui';
 
 // How household members are related for tax. Couples (married or common-law)
 // file as a couple for credits and benefits; roommates and other family file
@@ -26,7 +27,6 @@ const kindLabels: Record<Kind, string> = {
   family: 'Family',
 };
 const couple = (k: Kind) => k === 'married' || k === 'commonLaw';
-const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 const pairKey = (a: string, b: string) => [a, b].sort().join(':');
 
 const guidance: Record<Kind, string> = {
@@ -45,20 +45,21 @@ export function HouseholdTaxSection() {
   const info = useQuery(api.householdTax.get, household ? {} : 'skip');
   const save = useMutation(api.householdTax.save);
   const [draft, setDraft] = useState<Info | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
   const [saved, setSaved] = useState(false);
   if (!household || !info) return null;
   const members = household.members;
   const value = draft ?? info;
-  const pairs: [typeof members[number], typeof members[number]][] = [];
+  const pairs: [(typeof members)[number], (typeof members)[number]][] = [];
   for (let i = 0; i < members.length; i++)
     for (let j = i + 1; j < members.length; j++) pairs.push([members[i], members[j]]);
-  const find = (a: string, b: string) => value.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b));
+  const find = (a: string, b: string) =>
+    value.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b));
   const set = (a: Id<'users'>, b: Id<'users'>, patch: Partial<Pair> | null) => {
     const rest = value.pairs.filter((p) => pairKey(p.a, p.b) !== pairKey(a, b));
     const current = find(a, b);
-    const next = patch === null ? rest : [...rest, { a, b, kind: 'roommates' as Kind, ...current, ...patch }];
+    const next =
+      patch === null ? rest : [...rest, { a, b, kind: 'roommates' as Kind, ...current, ...patch }];
     setDraft({ ...value, pairs: next });
     setSaved(false);
   };
@@ -97,41 +98,47 @@ export function HouseholdTaxSection() {
                 ))}
               </select>
               {p && couple(p.kind) && (
-                <label className="field tax-since">
-                  <span className="sr-only">Together since</span>
+                <Field
+                  label={<span className="sr-only">Together since</span>}
+                  className="tax-since"
+                >
                   <input
                     type="month"
                     aria-label="Together since"
                     value={p.since ?? ''}
                     max={thisMonth}
-                    onChange={(e) => set(a.userId, b.userId, { since: e.target.value || undefined })}
+                    onChange={(e) =>
+                      set(a.userId, b.userId, { since: e.target.value || undefined })
+                    }
                   />
-                </label>
+                </Field>
               )}
             </div>
           );
         })}
       </div>
-      <label className="field" style={{ maxWidth: 260 }}>
-        Children under 18 living here
+      <Field label="Children under 18 living here" style={{ maxWidth: 260 }}>
         <input
           type="number"
           min={0}
           max={20}
           value={value.children}
           onChange={(e) => {
-            setDraft({ ...value, children: Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))) });
+            setDraft({
+              ...value,
+              children: Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))),
+            });
             setSaved(false);
           }}
         />
-      </label>
+      </Field>
       {value.pairs.some(
         (p) => p.kind === 'commonLaw' && p.since && shiftMonth(p.since, 12) > thisMonth,
       ) && (
         <p className="note-box">
           You’ve lived together for less than 12 months, so you file as single until{' '}
-          {monthLong(shiftMonth(value.pairs.find((p) => p.kind === 'commonLaw')!.since!, 12))}, unless
-          you have a child together.
+          {monthLong(shiftMonth(value.pairs.find((p) => p.kind === 'commonLaw')!.since!, 12))},
+          unless you have a child together.
         </p>
       )}
       {kinds.map((k) => (
@@ -145,23 +152,17 @@ export function HouseholdTaxSection() {
           with, based on family net income. Couples share one family income for it.
         </p>
       )}
-      {error && <p className="error small">{error}</p>}
+      <ErrorText text={error} />
       <div className="row">
         <button
           className="button"
           disabled={!draft || busy}
           onClick={async () => {
-            setBusy(true);
-            setError('');
-            try {
+            await run(async () => {
               await save({ pairs: value.pairs, children: value.children });
               setDraft(null);
               setSaved(true);
-            } catch (e) {
-              setError(reason(e));
-            } finally {
-              setBusy(false);
-            }
+            });
           }}
         >
           {busy ? 'Saving…' : 'Save'}
@@ -184,34 +185,39 @@ export function HouseholdFiling({ year }: { year: number | null }) {
   const info = useQuery(api.householdTax.get, viewer.household ? {} : 'skip');
   const { people: ledgers } = useLedgers(viewer.people, viewer.now);
   if (!viewer.household || !info || !info.pairs.length) return null;
-  const name = (id: string) => firstName(viewer.people.find((p) => p.userId === id)?.name ?? 'Member');
-  const yearKey = String(year ?? new Date(viewer.now).getFullYear()) as keyof typeof tables;
-  const table = tables[yearKey] as Table | undefined;
+  const name = (id: string) =>
+    firstName(viewer.people.find((p) => p.userId === id)?.name ?? 'Member');
+  // A year without its own tables uses the last known rates.
+  const table: Table = taxTable(year ?? new Date(viewer.now).getFullYear());
   const income = (id: string) => {
     const p = ledgers.find((l) => l.person.userId === id);
     if (!p || year === null) return null;
     return inRange(p.lines, `${year}-01-01`, `${year}-12-31`).reduce((a, l) => a + l.amount, 0);
   };
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>Filing as a household</h2>
+    <Panel
+      title="Filing as a household"
+      action={
         <a className="small" href="#/household">
           Change
         </a>
-      </div>
+      }
+    >
       <div className="list">
         {info.pairs.map((p) => {
           const a = income(p.a);
           const b = income(p.b);
           let spousal: { claimer: string; partner: string; worth: number } | null = null;
-          if (couple(p.kind) && table && a !== null && b !== null) {
+          if (couple(p.kind) && a !== null && b !== null) {
             const [high, low, highIncome, lowIncome] = a >= b ? [p.a, p.b, a, b] : [p.b, p.a, b, a];
             // A non-refundable credit can't take tax below zero.
             const province = viewer.people.find((x) => x.userId === high)?.province ?? 'AB';
             const federal =
               estimateTaxes(new Map([[year!, highIncome]]), {}, province)?.federal ?? 0;
-            const worth = Math.min(federal, table.firstRate * Math.max(0, table.personal - lowIncome));
+            const worth = Math.min(
+              federal,
+              table.firstRate * Math.max(0, table.personal - lowIncome),
+            );
             if (worth >= 50) spousal = { claimer: name(high), partner: name(low), worth };
           }
           return (
@@ -229,8 +235,8 @@ export function HouseholdFiling({ year }: { year: number | null }) {
                 {spousal && (
                   <span className="small block">
                     {spousal.claimer} may be able to claim the spousal amount for {spousal.partner},
-                    worth up to about <b className="num">{money(spousal.worth)}</b> in federal tax for{' '}
-                    {year}, based on logged pay. Provincial spousal amounts can add to it.
+                    worth up to about <b className="num">{money(spousal.worth)}</b> in federal tax
+                    for {year}, based on logged pay. Provincial spousal amounts can add to it.
                   </span>
                 )}
               </span>
@@ -242,6 +248,6 @@ export function HouseholdFiling({ year }: { year: number | null }) {
         The estimates above still treat everyone as a single filer. Check the CRA’s rules before
         filing.
       </p>
-    </section>
+    </Panel>
   );
 }

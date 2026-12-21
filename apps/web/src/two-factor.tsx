@@ -2,8 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { encode } from 'uqr';
 import { api } from '@backend/_generated/api';
-import { authMessage, type AuthError } from './auth-message';
+import { authMessage } from '@backend/authMessage';
 import { Dialog } from './dialogs';
+import { ErrorText, Field } from './ui';
+import { useSubmit } from './submit';
 
 type Step =
   | { kind: 'idle' }
@@ -14,22 +16,14 @@ type Step =
 /** Makes a new shared key on the server and moves to the setup step. */
 function useBeginSetup(setStep: (step: Step) => void) {
   const startSetup = useMutation(api.twoFactor.startSetup);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function begin() {
-    setBusy(true);
-    setError('');
-    try {
+  const { busy, error, run } = useSubmit(
+    () => 'Couldn’t start setup. Check your connection and try again.',
+  );
+  const begin = () =>
+    run(async () => {
       const { secret, link } = await startSetup();
       setStep({ kind: 'setup', secret, link });
-    } catch {
-      setError('Couldn’t start setup. Check your connection and try again.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
+    });
   return { begin, error, busy };
 }
 
@@ -170,8 +164,8 @@ export function TwoFactorOffer({ onClose }: { onClose: () => void }) {
           password still can’t sign in without your phone.
         </p>
         <p className="muted small">
-          You’ll need an authenticator app, such as Google Authenticator, Microsoft Authenticator
-          or 1Password. It takes about a minute. You can also do it later on the Account page.
+          You’ll need an authenticator app, such as Google Authenticator, Microsoft Authenticator or
+          1Password. It takes about a minute. You can also do it later on the Account page.
         </p>
         <ErrorText text={error} />
         <div className="dialog-actions">
@@ -211,29 +205,17 @@ function Setup({
 }) {
   const confirm = useMutation(api.twoFactor.confirmSetup);
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useSubmit(() => 'Couldn’t turn it on. Start again.');
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || !code.trim()) {
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
+    if (!code.trim()) return;
+    void run(async () => {
       const result = await confirm({ code });
-      if (result.ok) {
-        onDone(result.recoveryCodes);
-        return;
-      }
+      if (result.ok) return onDone(result.recoveryCodes);
       setCode('');
       setError(authMessage(result.error));
-    } catch {
-      setError('Couldn’t turn it on. Start again.');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -257,8 +239,7 @@ function Setup({
         Enter this key instead:{' '}
         <code style={{ userSelect: 'all', wordBreak: 'break-all' }}>{groupInFours(secret)}</code>
       </p>
-      <label className="field" style={{ maxWidth: 240 }}>
-        2. Enter the 6-digit code it shows
+      <Field label="2. Enter the 6-digit code it shows" style={{ maxWidth: 240 }}>
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
@@ -267,7 +248,7 @@ function Setup({
           maxLength={9}
           autoFocus
         />
-      </label>
+      </Field>
       <ErrorText text={error} />
       <div className="row">
         <button className="button" disabled={busy || !code.trim()}>
@@ -298,40 +279,25 @@ function ConfirmWithCode({
   const renew = useMutation(api.twoFactor.renewRecoveryCodes);
   const disable = useMutation(api.twoFactor.disable);
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useSubmit(
+    () => 'Couldn’t reach the server. Check your connection and try again.',
+  );
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || !code.trim()) {
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      let failure: AuthError;
+    if (!code.trim()) return;
+    void run(async () => {
+      let result;
       if (action === 'renew') {
-        const result = await renew({ code });
-        if (result.ok) {
-          onDone(result.recoveryCodes);
-          return;
-        }
-        failure = result.error;
+        result = await renew({ code });
+        if (result.ok) return onDone(result.recoveryCodes);
       } else {
-        const result = await disable({ code });
-        if (result.ok) {
-          onDone();
-          return;
-        }
-        failure = result.error;
+        result = await disable({ code });
+        if (result.ok) return onDone();
       }
       setCode('');
-      setError(authMessage(failure));
-    } catch {
-      setError('Couldn’t reach the server. Check your connection and try again.');
-    } finally {
-      setBusy(false);
-    }
+      setError(authMessage(result.error));
+    });
   }
 
   return (
@@ -341,8 +307,7 @@ function ConfirmWithCode({
           ? 'Your old recovery codes stop working. Enter a code from your authenticator app to continue.'
           : 'Sign-in will ask only for your password. Enter a code from your authenticator app, or a recovery code, to continue.'}
       </p>
-      <label className="field" style={{ maxWidth: 240 }}>
-        Code
+      <Field label="Code" style={{ maxWidth: 240 }}>
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
@@ -352,7 +317,7 @@ function ConfirmWithCode({
           maxLength={16}
           autoFocus
         />
-      </label>
+      </Field>
       <ErrorText text={error} />
       <div className="row">
         <button className={action === 'disable' ? 'button danger' : 'button'} disabled={busy}>
@@ -430,17 +395,6 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
         </p>
       )}
     </div>
-  );
-}
-
-function ErrorText({ text }: { text: string }) {
-  if (!text) {
-    return null;
-  }
-  return (
-    <p className="error small" role="alert">
-      {text}
-    </p>
   );
 }
 

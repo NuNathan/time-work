@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 const paths = {
   overview: (
@@ -261,9 +261,19 @@ export function Select<T extends string>({
   );
 }
 
-export function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+export function Stat({
+  label,
+  value,
+  note,
+  className = 'stat',
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  className?: string;
+}) {
   return (
-    <div className="stat">
+    <div className={className}>
       <span className="label">{label}</span>
       <span className="value">{value}</span>
       {note && <span className="note">{note}</span>}
@@ -280,11 +290,7 @@ export function PageHead({ title, children }: { title: string; children?: ReactN
   );
 }
 
-export function Legend({
-  items,
-}: {
-  items: { label: string; color: string; line?: boolean }[];
-}) {
+export function Legend({ items }: { items: { label: string; color: string; line?: boolean }[] }) {
   return (
     <div className="legend">
       {items.map((i) => (
@@ -344,5 +350,69 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
       <h2>{title}</h2>
       {children}
     </div>
+  );
+}
+
+/** An error message, or nothing when there is none. */
+export function ErrorText({ text, children }: { text?: string; children?: ReactNode }) {
+  const body = children ?? text;
+  return body ? (
+    <p className="error small" role="alert">
+      {body}
+    </p>
+  ) : null;
+}
+
+/** A labelled form control. */
+export function Field({
+  label,
+  className,
+  style,
+  children,
+}: {
+  label: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  return (
+    <label className={className ? `field ${className}` : 'field'} style={style}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** A page section with a heading, an optional note and actions on the right. */
+export function Panel({
+  title,
+  icon,
+  note,
+  action,
+  className,
+  children,
+}: {
+  title?: ReactNode;
+  icon?: IconName;
+  note?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <section className={className ? `panel ${className}` : 'panel'}>
+      {title !== undefined && (
+        <div className="panel-head">
+          <h2>
+            {icon && <Icon name={icon} size={18} />}
+            {icon && ' '}
+            {title}
+          </h2>
+          {note !== undefined && <span className="muted small">{note}</span>}
+          {action}
+        </div>
+      )}
+      {children}
+    </section>
   );
 }

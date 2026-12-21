@@ -165,7 +165,7 @@ test('annual totals split at local New Year and include archived workplaces', ()
   assert.equal(calcEarnings([task], places, true, midnight + 2 * hour).totalEarnings, 40);
 });
 
-test('employee estimates use annual caps and do not guess for unsupported years', () => {
+test('employee estimates use annual caps, and years without tables use the closest rates', () => {
   const y25 = estimateTaxes(new Map([[2025, 100000]]))!;
   const y26 = estimateTaxes(new Map([[2026, 100000]]))!;
   assert.equal(y25.cpp.toFixed(2), '4430.10');
@@ -180,15 +180,13 @@ test('employee estimates use annual caps and do not guess for unsupported years'
     ]),
   )!;
   assert.equal(both.netIncome.toFixed(2), (y25.netIncome + y26.netIncome).toFixed(2));
-  assert.equal(
-    estimateTaxes(
-      new Map([
-        [2024, 500],
-        [2025, 500],
-      ]),
-    ),
-    null,
-  );
+  const early = estimateTaxes(
+    new Map([
+      [2024, 500],
+      [2025, 500],
+    ]),
+  )!;
+  assert.deepEqual(early.borrowed, [{ year: 2024, rates: 2025 }]);
 });
 
 test('legacy open sessions stop at the next tracked start or end, skipping manual entries', () => {

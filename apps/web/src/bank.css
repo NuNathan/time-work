@@ -621,8 +621,16 @@
   padding: 10px 12px;
   background: var(--paper);
 }
-.sl-fact b {
+.sl-fact .label,
+.sl-fact .note {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--slate);
+}
+.sl-fact .value {
   font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .sl-warn,
 .sl-ok {

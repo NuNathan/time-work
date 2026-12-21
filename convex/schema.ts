@@ -45,6 +45,9 @@ export const taskData = v.object({
       hourlyRate: v.optional(rate),
     }),
   ),
+  // Start times of deleted sessions, so merging with another device's copy
+  // doesn't bring them back. See mergeTask in packages/core/src/sync.ts.
+  deletedLogs: v.optional(v.array(v.number())),
 });
 
 export const hoursData = v.object({
@@ -152,9 +155,15 @@ export default defineSchema({
   households: defineTable({
     name: v.string(),
     owner: v.id('users'),
-    code: v.string(), // Invite code. Anyone with it can join.
+    code: v.string(), // Invite code. Anyone with it can ask to join.
   }).index('by_code', ['code']),
-  // A person belongs to at most one household.
+  // Someone who entered a household's invite code and waits for its owner to
+  // let them in. A person has at most one request at a time.
+  joinRequests: defineTable({ householdId: v.id('households'), userId: v.id('users') })
+    .index('by_household', ['householdId'])
+    .index('by_user', ['userId']),
+  // A person belongs to at most one household. Only the household's owner can
+  // add someone, by approving their join request.
   members: defineTable({ householdId: v.id('households'), userId: v.id('users') })
     .index('by_user', ['userId'])
     .index('by_household', ['householdId']),
@@ -162,7 +171,17 @@ export default defineSchema({
     owner: budgetOwner,
     income: budgetIncome,
     categories: v.array(budgetCategory),
+    // Counts changes to a household budget, so an edit started before
+    // someone else's change can't overwrite it.
+    version: v.optional(v.number()),
   }).index('by_owner', ['owner']),
+  // Who is editing a household's shared costs. Others can't change them until
+  // `until` passes; the editor's page renews it while their edits are open.
+  budgetLocks: defineTable({
+    householdId: v.id('households'),
+    userId: v.id('users'),
+    until: v.number(),
+  }).index('by_household', ['householdId']),
   expenses: defineTable({
     owner: budgetOwner,
     month: v.string(), // YYYY-MM
@@ -191,6 +210,9 @@ export default defineSchema({
     pay: v.boolean(),
     household: v.boolean(), // Share transfers to and from other members, to match them
     dismissed: v.optional(v.string()), // Sealed list of suggestions they hid
+    // YYYY-MM-DD: deposits up to this day were checked against pay rules.
+    // Later imports start a little before it. Cleared to check everything again.
+    payScanned: v.optional(v.string()),
   }).index('by_user', ['userId']),
   // A bank login. `itemId` is Plaid's id for it, which webhooks name. It is not
   // secret: it is useless without the access token and our Plaid keys.

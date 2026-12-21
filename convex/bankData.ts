@@ -1,6 +1,4 @@
 import { v, type Infer } from 'convex/values';
-import { getAuthUserId } from '@convex-dev/auth/server';
-import { ConvexError } from 'convex/values';
 import { env, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { blindIndex, open, seal } from '../packages/core/src/vault';
@@ -111,12 +109,6 @@ export async function settingsFor(ctx: QueryCtx, userId: Id<'users'>): Promise<S
   return row
     ? { balances: row.balances, transactions: row.transactions, pay: row.pay, household: row.household }
     : noSettings;
-}
-
-export async function requireSignedIn(ctx: QueryCtx) {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new ConvexError('Sign in first.');
-  return userId;
 }
 
 /** Opens transaction rows into the shape the bank calculations use. */

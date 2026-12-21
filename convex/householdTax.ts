@@ -1,8 +1,7 @@
 import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
 import { mutation, query } from './_generated/server';
-import type { Id } from './_generated/dataModel';
-import { membership, requireUser } from './households';
+import { memberIds, membership, requireMembership, requireUser } from './access';
 
 // How a household's members are related for tax. Spouses and common-law
 // partners file as a couple for credits and benefits; roommates and other
@@ -21,14 +20,6 @@ const pair = v.object({
   since: v.optional(v.string()),
 });
 const info = v.object({ pairs: v.array(pair), children: v.number() });
-
-async function memberIds(ctx: Parameters<typeof membership>[0], householdId: Id<'households'>) {
-  const rows = await ctx.db
-    .query('members')
-    .withIndex('by_household', (q) => q.eq('householdId', householdId))
-    .take(12);
-  return new Set<string>(rows.map((r) => r.userId));
-}
 
 export const get = query({
   args: {},
@@ -54,8 +45,7 @@ export const save = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const member = await membership(ctx, userId);
-    if (!member) throw new ConvexError('Join or create a household first.');
+    const member = await requireMembership(ctx, userId);
     const ids = await memberIds(ctx, member.householdId);
     if (!Number.isInteger(args.children) || args.children < 0 || args.children > 20)
       throw new ConvexError('Enter a number of children from 0 to 20.');

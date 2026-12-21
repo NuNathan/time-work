@@ -4,7 +4,7 @@ import { internalMutation, mutation, type MutationCtx } from './_generated/serve
 import { components, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { syncTables } from './schema';
-import { deleteBudget, leaveHousehold } from './households';
+import { deleteBudget, dropRequest, leaveHousehold } from './households';
 import { forgetTwoFactor } from './twoFactor';
 import { eraseBankData } from './bankStore';
 
@@ -24,6 +24,7 @@ async function eraseAccount(ctx: MutationCtx, userId: Id<'users'>) {
   await ctx.runMutation(components.authUsername.public.deleteUsername, { userId });
   await forgetTwoFactor(ctx, userId);
   await leaveHousehold(ctx, userId);
+  await dropRequest(ctx, userId);
   // Revokes bank access at Plaid and deletes every bank record.
   await eraseBankData(ctx, userId);
   await deleteBudget(ctx, userId);
@@ -108,7 +109,8 @@ export const deleteByEmail = internalMutation({
   returns: v.union(v.null(), v.id('users')),
   handler: async (ctx, { email }) => {
     const userId = await ctx.runQuery(components.authUsername.public.getUserIdByUsername, {
-      username: email.trim(),
+      // Sign-up stores emails in lowercase.
+      username: email.trim().toLowerCase(),
     });
     if (userId === null) return null;
     const id = ctx.db.normalizeId('users', userId);

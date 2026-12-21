@@ -1,4 +1,5 @@
 import { BrowserWorkContext } from './browser-work';
+import { ViewerContext } from './viewer';
 import { useContext, useMemo, useSyncExternalStore } from 'react';
 import { ConvexReactClient } from 'convex/react';
 import { api } from '@backend/_generated/api';
@@ -28,21 +29,29 @@ const fromServer = (c: ServerCursor): Cursor => ({
 
 export type PersonData = { loaded: boolean; data: Backup; denied: boolean };
 
+/** How long downloaded records are kept before they're dropped and downloaded again. */
+export const FEED_TTL_MS = 24 * 60 * 60 * 1000;
+const emptySnapshot = (): PersonData => ({
+  loaded: false,
+  data: { workplaces: [], tasks: [] },
+  denied: false,
+});
+
 // Follows one person's records page by page, then stays subscribed to the last
-// page so edits from the phone appear as they happen.
+// page so edits from the phone appear as they happen. Each feed belongs to the
+// signed-in viewer, so another account in the same tab never sees its records.
 class Feed {
   private records = new Map<string, Change>();
   private cursor: Cursor = { ...emptyCursor };
   private unsubscribe: () => void = () => {};
   private listeners = new Set<() => void>();
   private uses = 0;
-  snapshot: PersonData = {
-    loaded: false,
-    data: { workplaces: [], tasks: [] },
-    denied: false,
-  };
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  /** When the records were first downloaded. */
+  startedAt = Date.now();
+  snapshot: PersonData = emptySnapshot();
 
-  constructor(private userId: Id<'users'> | undefined) {}
+  constructor(private userId: Id<'users'>) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -51,12 +60,39 @@ class Feed {
       this.listeners.delete(listener);
       if (--this.uses === 0) {
         // Stay briefly, so switching between views doesn't download again.
-        setTimeout(() => {
+        clearTimeout(this.idle);
+        this.idle = setTimeout(() => {
           if (this.uses === 0) this.stop();
         }, 30000);
       }
     };
   };
+
+  get inUse() {
+    return this.uses > 0;
+  }
+
+  get expired() {
+    return Date.now() - this.startedAt >= FEED_TTL_MS;
+  }
+
+  /** Drops every downloaded record, and downloads again if the feed is in use. */
+  reset() {
+    this.stop();
+    this.records.clear();
+    this.cursor = { ...emptyCursor };
+    this.startedAt = Date.now();
+    this.publish(emptySnapshot());
+    if (this.uses > 0) this.follow();
+  }
+
+  /** Stops following and drops the records, for good. */
+  close() {
+    clearTimeout(this.idle);
+    this.stop();
+    this.records.clear();
+    this.snapshot = emptySnapshot();
+  }
 
   /** Safe to call more than once: Convex throws on a second unsubscribe. */
   private stop() {
@@ -67,10 +103,7 @@ class Feed {
 
   private follow() {
     this.stop();
-    const args = {
-      since: toServer(this.cursor),
-      ...(this.userId ? { userId: this.userId } : {}),
-    };
+    const args = { since: toServer(this.cursor), userId: this.userId };
     const watch = convex.watchQuery(api.sync.pull, args);
     const update = () => {
       let page;
@@ -117,18 +150,51 @@ class Feed {
   }
 }
 
+// Feeds by signed-in viewer and the person whose records they hold.
 const feeds = new Map<string, Feed>();
-function feedFor(userId: Id<'users'> | undefined) {
-  const key = userId ?? 'me';
+function feedFor(viewer: Id<'users'>, userId: Id<'users'>) {
+  const key = viewer + ':' + userId;
   let feed = feeds.get(key);
+  // An expired feed nobody is using starts over. One in use is reset by the sweep below.
+  if (feed?.expired && !feed.inUse) {
+    feed.close();
+    feed = undefined;
+  }
   if (!feed) feeds.set(key, (feed = new Feed(userId)));
   return feed;
 }
-/** Forgets downloaded data, after signing out. */
-export const forgetFeeds = () => feeds.clear();
+
+/** Forgets downloaded data, after signing out or when someone else signs in. */
+export function forgetFeeds(keep?: Id<'users'>) {
+  for (const [key, feed] of feeds)
+    if (!keep || !key.startsWith(keep + ':')) {
+      feed.close();
+      feeds.delete(key);
+    }
+}
+
+// Records are never kept longer than FEED_TTL_MS: an open feed downloads
+// fresh, and one nobody is using is dropped.
+if (typeof window !== 'undefined')
+  setInterval(
+    () => {
+      for (const [key, feed] of feeds) {
+        if (!feed.expired) continue;
+        if (feed.inUse) feed.reset();
+        else {
+          feed.close();
+          feeds.delete(key);
+        }
+      }
+    },
+    60 * 1000,
+  );
 
 export function usePersonData(userId?: Id<'users'>) {
-  const feed = useContext(BrowserWorkContext) ?? feedFor(userId);
+  const viewer = useContext(ViewerContext);
+  const local = useContext(BrowserWorkContext);
+  if (!local && !viewer) throw new Error('usePersonData needs the signed-in shell.');
+  const feed = local ?? feedFor(viewer!.me.id, userId ?? viewer!.me.id);
   return useSyncExternalStore(feed.subscribe, () => feed.snapshot);
 }
 

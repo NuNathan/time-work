@@ -1,15 +1,17 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import type { Id } from '@backend/_generated/dataModel';
 import { balances, settleUp, type Split } from '@timework/core/budget';
-import { reason } from '../records';
-import { Plan, bundle, type Draft } from './Plan';
+import { useSubmit } from '../submit';
+import { Plan, bundle, type Draft } from './plan';
 import { api } from '@backend/_generated/api';
 import { useBudget, type BudgetScope, type BudgetState, type Category } from '../budget-data';
 import { dayLabel, dayOf, money, monthLong, monthOf, parseMoney, shiftMonth } from '../format';
-import { Empty, Icon, PageHead, Tabs } from '../ui';
-import { BankSpending, MonthSoFar, PlanFromBank, useMonthTransfers } from './BankBudget';
+import { Empty, ErrorText, Field, Icon, PageHead, Panel, Tabs } from '../ui';
+import { BankSpending, MonthSoFar, useMonthTransfers } from './BankBudget';
+import { PlanFromBank } from './BankPlan';
 import { useViewer } from '../viewer';
+import { firstName } from '@timework/core/profile';
 
 export function BudgetScopeTabs({
   scope,
@@ -33,6 +35,50 @@ export function BudgetScopeTabs({
   );
 }
 
+// The lock on a household's shared costs is renewed this often while an edit
+// is open. It lasts LOCK_MS (two minutes) in convex/budgets.ts, so a tab the
+// browser slows down in the background still keeps it.
+const RENEW_MS = 30_000;
+
+/** The current time, every few seconds, to notice a lock that ran out. */
+function useTick(ms: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+/**
+ * One person at a time edits a household's shared costs. While this person
+ * has edits open, the lock is kept; `other` names whoever else holds it.
+ */
+function useSharedLock(inHousehold: boolean, editing: boolean) {
+  const editor = useQuery(api.budgets.editor, inHousehold ? {} : 'skip');
+  const start = useMutation(api.budgets.startEditing);
+  const stop = useMutation(api.budgets.stopEditing);
+  const now = useTick(5000);
+  useEffect(() => {
+    if (!inHousehold || !editing) return;
+    const id = setInterval(() => void start({}).catch(() => {}), RENEW_MS);
+    return () => {
+      clearInterval(id);
+      void stop({}).catch(() => {});
+    };
+  }, [inHousehold, editing, start, stop]);
+  const other = editor && !editor.mine && editor.until > now ? editor.name : null;
+  /** Takes the lock. False when someone else holds it. */
+  async function claim() {
+    try {
+      return (await start({})).ok;
+    } catch {
+      return true; // Offline for now. Saving checks the lock again.
+    }
+  }
+  return { other, claim };
+}
+
 export function Budget() {
   const { household, me } = useViewer();
   const [chosen, setScope] = useState<BudgetScope>('me');
@@ -43,6 +89,22 @@ export function Budget() {
   const owner = scope === 'household' && household ? household.id : me.id;
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
   const draft = drafts[owner];
+  const lock = useSharedLock(!!household, !!(household && drafts[household.id]));
+  const locked = scope === 'household' ? lock.other : null;
+  function setDraft(value?: Draft) {
+    const existing = drafts[owner];
+    const next = value && {
+      ...value,
+      version: existing?.version ?? state.budget?.version ?? 0,
+    };
+    // Starting an edit of the shared costs takes the lock. If someone else
+    // got there first, the edit is dropped and their name shows instead.
+    if (scope === 'household' && next && !existing)
+      void lock.claim().then((ok) => {
+        if (!ok) setDrafts((current) => ({ ...current, [owner]: undefined }));
+      });
+    setDrafts((current) => ({ ...current, [owner]: next }));
+  }
   const categories = state.budget?.categories ?? [];
   const sharedItems = scope === 'me' ? (state.household?.items ?? []) : [];
 
@@ -62,7 +124,9 @@ export function Budget() {
           Spending log
         </button>
         {scope === 'household' && (
-          <span className="muted small">Everyone in this household can edit shared costs.</span>
+          <span className="muted small">
+            Everyone in this household can edit shared costs, one person at a time.
+          </span>
         )}
       </div>
       {state.loading ? (
@@ -81,20 +145,33 @@ export function Budget() {
             />
           )}
           <div hidden={log}>
-            <PlanFromBank
-              scope={scope}
-              state={state}
-              draft={draft}
-              onChange={(value) => setDrafts((current) => ({ ...current, [owner]: value }))}
-            />
-            <Plan
-              key={owner}
-              scope={scope}
-              state={state}
-              draft={draft}
-              onChange={(value) => setDrafts((current) => ({ ...current, [owner]: value }))}
-              openHousehold={() => setScope('household')}
-            />
+            {locked && (
+              <div className="note-box" role="status">
+                <p>
+                  {locked} is editing the shared costs. You can change them once they save or close
+                  their edits.
+                </p>
+                {draft && (
+                  <p>
+                    Your unsaved edits can’t be saved now.{' '}
+                    <button className="link-button" type="button" onClick={() => setDraft()}>
+                      Discard my edits
+                    </button>
+                  </p>
+                )}
+              </div>
+            )}
+            <fieldset className="lock-fieldset" disabled={!!locked}>
+              <PlanFromBank scope={scope} state={state} draft={draft} onChange={setDraft} />
+              <Plan
+                key={owner}
+                scope={scope}
+                state={state}
+                draft={draft}
+                onChange={setDraft}
+                openHousehold={() => setScope('household')}
+              />
+            </fieldset>
           </div>
           {log &&
             (categories.length || sharedItems.length ? (
@@ -126,8 +203,6 @@ export function Budget() {
   );
 }
 
-const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
-
 function Spending({
   scope,
   categories,
@@ -147,20 +222,8 @@ function Spending({
     api.budgets.expenses,
     !isHousehold && shared ? { scope: 'household', month } : 'skip',
   );
-  const add = useMutation(api.budgets.addExpense);
   const remove = useMutation(api.budgets.removeExpense);
-  const today = dayOf(new Date(now));
-  const [day, setDay] = useState(today);
-  const [selected, setCategoryId] = useState('');
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
-  const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0]?.id;
-  const [payer, setPayer] = useState<string>(me.id);
-  const paidBy = people.find((p) => p.userId === payer)?.userId ?? me.id;
-  const [amount, setAmount] = useState('');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const value = parseMoney(amount);
   const names = new Map(categories.map((c) => [c.id, c.name]));
   // Lines moved to the household keep their id, so older personal spending is still named.
   if (!isHousehold)
@@ -192,9 +255,7 @@ function Spending({
       payments,
     );
   const householdBalances =
-    isHousehold && shared
-      ? owedBalances(expenses, countTransfers ? transfers.payments : [])
-      : [];
+    isHousehold && shared ? owedBalances(expenses, countTransfers ? transfers.payments : []) : [];
   const logged = new Set(
     [...(expenses ?? []), ...(sharedExpenses ?? [])].flatMap((e) => (e.bankKey ? [e.bankKey] : [])),
   );
@@ -206,37 +267,15 @@ function Spending({
   const planned = plannedTotal + (showShare ? shared!.myShare : 0);
   const spentAll = total + (showShare ? myHouseholdSpent : 0);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!value || !categoryId) return;
-    setBusy(true);
-    setError('');
-    try {
-      await add({
-        scope,
-        day,
-        categoryId,
-        amount: value,
-        note: note.trim() || undefined,
-        ...(isHousehold ? { paidBy: paidBy as Id<'users'> } : {}),
-      });
-      setAmount('');
-      setNote('');
-      if (day.slice(0, 7) !== month) setMonth(day.slice(0, 7));
-    } catch (err) {
-      setError(reason(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>
+      <Panel
+        title={
+          <>
             {isHousehold ? 'Shared spending' : 'Spending'} in {monthLong(month)}
-          </h2>
+          </>
+        }
+        action={
           <div className="row">
             <button
               className="icon-button"
@@ -254,7 +293,8 @@ function Spending({
               <Icon name="right" />
             </button>
           </div>
-        </div>
+        }
+      >
         <div className="table-wrap">
           <table>
             <thead>
@@ -350,75 +390,19 @@ function Spending({
         )}
 
         {categories.length > 0 ? (
-          <form onSubmit={submit} className="row" style={{ alignItems: 'end' }}>
-            <label className="field">
-              Date
-              <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} />
-            </label>
-            <label className="field">
-              Category
-              <select
-                aria-label="Category"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-              >
-                {bundle(categories).map((entry) =>
-                  'row' in entry ? (
-                    <option key={entry.row.id} value={entry.row.id}>
-                      {entry.row.name}
-                    </option>
-                  ) : (
-                    <optgroup key={'g:' + entry.name} label={entry.name}>
-                      {entry.rows.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ),
-                )}
-              </select>
-            </label>
-            {isHousehold && people.length > 1 && (
-              <label className="field">
-                Paid by
-                <select
-                  aria-label="Paid by"
-                  value={paidBy}
-                  onChange={(e) => setPayer(e.target.value)}
-                >
-                  {people.map((p) => (
-                    <option key={p.userId} value={p.userId}>
-                      {p.isMe ? 'Me' : p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="field" style={{ width: 120 }}>
-              Amount
-              <input
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="$0.00"
-              />
-            </label>
-            <label className="field grow" style={{ minWidth: 160 }}>
-              Note (optional)
-              <input value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
-            </label>
-            <button className="button" disabled={busy || !value}>
-              Add spending
-            </button>
-          </form>
+          <AddSpending scope={scope} categories={categories} month={month} onMonth={setMonth} />
         ) : (
           <p className="muted small">
             Add your own categories to the monthly plan to record personal spending.
           </p>
         )}
-        {error && <p className="error small">{error}</p>}
-        <BankSpending key={month} scope={scope} month={month} categories={categories} logged={logged} />
+        <BankSpending
+          key={month}
+          scope={scope}
+          month={month}
+          categories={categories}
+          logged={logged}
+        />
 
         {expenses && expenses.length > 0 && (
           <div className="list">
@@ -454,7 +438,7 @@ function Spending({
         {expenses && expenses.length === 0 && categories.length > 0 && (
           <p className="muted small">No spending recorded in {monthLong(month)}.</p>
         )}
-      </section>
+      </Panel>
       {isHousehold && members.length > 1 && expenses && (
         <SettleUp
           month={month}
@@ -465,6 +449,110 @@ function Spending({
           setCountTransfers={setCountTransfers}
         />
       )}
+    </>
+  );
+}
+
+/** Records one spending amount against a plan line. */
+function AddSpending({
+  scope,
+  categories,
+  month,
+  onMonth,
+}: {
+  scope: BudgetScope;
+  categories: Category[];
+  month: string;
+  /** Shows another month, when the amount is for a day outside this one. */
+  onMonth: (month: string) => void;
+}) {
+  const { now, people, me } = useViewer();
+  const add = useMutation(api.budgets.addExpense);
+  const isHousehold = scope === 'household';
+  const today = dayOf(new Date(now));
+  const [day, setDay] = useState(today);
+  const [selected, setCategoryId] = useState('');
+  const categoryId = categories.find((c) => c.id === selected)?.id ?? categories[0]?.id;
+  const [payer, setPayer] = useState<string>(me.id);
+  const paidBy = people.find((p) => p.userId === payer)?.userId ?? me.id;
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const { busy, error, run } = useSubmit();
+  const value = parseMoney(amount);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!value || !categoryId) return;
+    await run(async () => {
+      await add({
+        scope,
+        day,
+        categoryId,
+        amount: value,
+        note: note.trim() || undefined,
+        ...(isHousehold ? { paidBy: paidBy as Id<'users'> } : {}),
+      });
+      setAmount('');
+      setNote('');
+      if (day.slice(0, 7) !== month) onMonth(day.slice(0, 7));
+    });
+  }
+  return (
+    <>
+      <form onSubmit={submit} className="row" style={{ alignItems: 'end' }}>
+        <Field label="Date">
+          <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} />
+        </Field>
+        <Field label="Category">
+          <select
+            aria-label="Category"
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value)}
+          >
+            {bundle(categories).map((entry) =>
+              'row' in entry ? (
+                <option key={entry.row.id} value={entry.row.id}>
+                  {entry.row.name}
+                </option>
+              ) : (
+                <optgroup key={'g:' + entry.name} label={entry.name}>
+                  {entry.rows.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ),
+            )}
+          </select>
+        </Field>
+        {isHousehold && people.length > 1 && (
+          <Field label="Paid by">
+            <select aria-label="Paid by" value={paidBy} onChange={(e) => setPayer(e.target.value)}>
+              {people.map((p) => (
+                <option key={p.userId} value={p.userId}>
+                  {p.isMe ? 'Me' : p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="Amount" style={{ width: 120 }}>
+          <input
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="$0.00"
+          />
+        </Field>
+        <Field label="Note (optional)" className="grow" style={{ minWidth: 160 }}>
+          <input value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <button className="button" disabled={busy || !value}>
+          Add spending
+        </button>
+      </form>
+      <ErrorText text={error} />
     </>
   );
 }
@@ -524,10 +612,7 @@ function SettleUp({
   const showSent = countTransfers && transfers.length > 0;
   const paid = list.reduce((a, b) => a + b.paid, 0);
   return (
-    <section className="panel settle">
-      <div className="panel-head">
-        <h2>Settle up for {monthLong(month)}</h2>
-      </div>
+    <Panel title={<>Settle up for {monthLong(month)}</>} className="settle">
       {transfers.length > 0 && (
         <div className="settle-transfers">
           <label className="row small">
@@ -596,6 +681,6 @@ function SettleUp({
           </p>
         </>
       )}
-    </section>
+    </Panel>
   );
 }

@@ -2,13 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
 import type { BankTxn } from '@timework/core/bank';
-import {
-  grow,
-  monthAfter,
-  monthsUntil,
-  owedAfter,
-  paidFrom,
-} from '@timework/core/projection';
+import { grow, monthAfter, monthsUntil, owedAfter, paidFrom } from '@timework/core/projection';
 import { accountLabel, accountType, type BankAccount } from '../bank-data';
 import { dayLabel, duration, money, moneyExact, monthLong, parseMoney } from '../format';
 import {
@@ -21,10 +15,9 @@ import {
   type Model,
 } from '../plans-data';
 import { EditPlan, pct, rateLabel, rateNote, termsLine } from '../plan-edit';
-import { reason } from '../records';
-import { Empty, Icon, PageHead, type IconName } from '../ui';
+import { reason, useSubmit } from '../submit';
+import { Empty, ErrorText, Field, Icon, type IconName, PageHead, Stat } from '../ui';
 import { Goals } from './BankGoals';
-
 
 export function SavingsLoans() {
   const data = usePlanModels();
@@ -45,9 +38,14 @@ export function SavingsLoans() {
   const names = new Map(accounts.map((a) => [a.id as string, a]));
   const goalsSection = (
     <section className="sl-section kind-cash">
-      <SectionHead icon="savings" title="Savings goals" figure={goals ? String(goals.length) : ''} figureLabel={goals?.length === 1 ? 'goal' : 'goals'}>
-        Targets like an emergency fund or a trip. Link the account you save in, or enter what
-        you’ve saved.
+      <SectionHead
+        icon="savings"
+        title="Savings goals"
+        figure={goals ? String(goals.length) : ''}
+        figureLabel={goals?.length === 1 ? 'goal' : 'goals'}
+      >
+        Targets like an emergency fund or a trip. Link the account you save in, or enter what you’ve
+        saved.
       </SectionHead>
       <div className="sl-goals">
         <Goals balancesOn={data.balances} />
@@ -61,7 +59,13 @@ export function SavingsLoans() {
         {head}
         <Retirement models={models} today={today} retireOn={retireOn} />
         {goalsSection}
-        <Empty title={connected ? 'Turn on balances to see your loans and savings' : 'Connect a bank to see your loans and savings'}>
+        <Empty
+          title={
+            connected
+              ? 'Turn on balances to see your loans and savings'
+              : 'Connect a bank to see your loans and savings'
+          }
+        >
           <p className="muted">
             Payoff dates, interest and how your savings could grow all work from the balances of
             your loans, credit cards, savings and investments.
@@ -96,20 +100,20 @@ export function SavingsLoans() {
           <p className="muted sl-none">Nothing owed on your connected loans and cards.</p>
         ) : (
           <>
-          {debts.length > 1 && <DebtStack debts={debts} />}
-          <div className="sl-grid">
-            {debts.map((m) => (
-              <LoanCard
-                key={m.account.id}
-                m={m}
-                txns={txns}
-                names={names}
-                retireOn={retireOn}
-                today={today}
-                onEdit={() => setEditing(m)}
-              />
-            ))}
-          </div>
+            {debts.length > 1 && <DebtStack debts={debts} />}
+            <div className="sl-grid">
+              {debts.map((m) => (
+                <LoanCard
+                  key={m.account.id}
+                  m={m}
+                  txns={txns}
+                  names={names}
+                  retireOn={retireOn}
+                  today={today}
+                  onEdit={() => setEditing(m)}
+                />
+              ))}
+            </div>
           </>
         )}
         {data.transactions && <OutsidePayments models={models} txns={txns} names={names} />}
@@ -122,9 +126,7 @@ export function SavingsLoans() {
           figureLabel="saved"
         >
           {savings.length > 0 && (
-            <span>
-              Adding {money(savings.reduce((a, m) => a + m.monthly, 0))} a month
-            </span>
+            <span>Adding {money(savings.reduce((a, m) => a + m.monthly, 0))} a month</span>
           )}
         </SectionHead>
         {!savings.length ? (
@@ -150,13 +152,12 @@ export function SavingsLoans() {
       <p className="muted small">
         Projections compound interest monthly and assume the rate and monthly amount stay the same.
         What goes into savings each month comes from transfers into the account over the last four
-        months; when there are none, from budget lines saving into it, then from your savings
-        goals. Credit cards with no payment set
-        are counted as paid off in full each month.
-        Rates marked “from your bank” are what your bank reports for a loan or card; “estimated”
-        rates come from the interest your bank charged or paid lately; “typical” rates are a rough
-        guess for that kind of account until you set the real one. Retirement
-        figures in today’s dollars assume {INFLATION}% inflation a year.
+        months; when there are none, from budget lines saving into it, then from your savings goals.
+        Credit cards with no payment set are counted as paid off in full each month. Rates marked
+        “from your bank” are what your bank reports for a loan or card; “estimated” rates come from
+        the interest your bank charged or paid lately; “typical” rates are a rough guess for that
+        kind of account until you set the real one. Retirement figures in today’s dollars assume{' '}
+        {INFLATION}% inflation a year.
       </p>
       {editing && <EditPlan m={editing} onClose={() => setEditing(null)} />}
     </div>
@@ -199,7 +200,11 @@ function mix(a: string, b: string, t: number) {
   return (
     '#' +
     [0, 1, 2]
-      .map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t).toString(16).padStart(2, '0'))
+      .map((i) =>
+        Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t)
+          .toString(16)
+          .padStart(2, '0'),
+      )
       .join('')
   );
 }
@@ -227,7 +232,11 @@ function DebtStack({ debts }: { debts: Model[] }) {
           return (
             <span
               key={m.account.id}
-              style={{ flex: `${share} 1 0`, background: tone(m.rate), color: m.rate > 11 ? '#fff' : '#5a3410' }}
+              style={{
+                flex: `${share} 1 0`,
+                background: tone(m.rate),
+                color: m.rate > 11 ? '#fff' : '#5a3410',
+              }}
               title={`${accountLabel(m.account)}: ${money(m.balance)} at ${pct(m.rate)}`}
             >
               {share > 0.18 && (
@@ -274,15 +283,18 @@ function DebtSummary({ debts }: { debts: Model[] }) {
   );
 }
 
-
 /** Where a debt's monthly payment comes from, in a few words. */
 function payingNote(m: Model) {
   if (m.monthlyFrom === 'set') return 'you set';
   if (m.monthlyFrom === 'minimum')
-    return m.account.type === 'credit' ? 'your bank’s minimum payment' : 'the payment your bank lists';
+    return m.account.type === 'credit'
+      ? 'your bank’s minimum payment'
+      : 'the payment your bank lists';
   const a = m.activity;
   if (m.account.type === 'credit')
-    return a.found.length ? `average of ${a.found.length} payment${a.found.length === 1 ? '' : 's'}` : 'none found';
+    return a.found.length
+      ? `average of ${a.found.length} payment${a.found.length === 1 ? '' : 's'}`
+      : 'none found';
   switch (a.pattern) {
     case 'once':
       return 'from 1 payment';
@@ -298,16 +310,6 @@ function payingNote(m: Model) {
     default:
       return 'none found';
   }
-}
-
-function Fact({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <div className="sl-fact">
-      <span className="small muted">{label}</span>
-      <b className="num">{value}</b>
-      {note && <span className="small muted">{note}</span>}
-    </div>
-  );
 }
 
 function LoanCard({
@@ -358,8 +360,14 @@ function LoanCard({
       {m.paidInFull ? (
         <>
           <div className="sl-facts">
-            <Fact label="Interest rate" value={pct(m.rate)} note={rateNote[m.rateFrom]} />
-            <Fact
+            <Stat
+              className="sl-fact"
+              label="Interest rate"
+              value={pct(m.rate)}
+              note={rateNote[m.rateFrom]}
+            />
+            <Stat
+              className="sl-fact"
               label="You pay off"
               value={m.monthly > 0 ? `${money(m.monthly)}/mo` : 'In full'}
               note={
@@ -383,20 +391,32 @@ function LoanCard({
       ) : (
         <>
           <div className="sl-facts">
-            <Fact label="Interest rate" value={pct(m.rate)} note={rateNote[m.rateFrom]} />
-            <Fact
+            <Stat
+              className="sl-fact"
+              label="Interest rate"
+              value={pct(m.rate)}
+              note={rateNote[m.rateFrom]}
+            />
+            <Stat
+              className="sl-fact"
               label="Paying"
               value={known ? `${money(m.monthly)}/mo` : '—'}
               note={payingNote(m)}
             />
-            <Fact
+            <Stat
+              className="sl-fact"
               label="Paid off"
               value={
-                !known ? '—' : base.months === null ? 'Not on track' : monthLong(monthAfter(today, base.months))
+                !known
+                  ? '—'
+                  : base.months === null
+                    ? 'Not on track'
+                    : monthLong(monthAfter(today, base.months))
               }
               note={known && base.months !== null ? `in ${duration(base.months)}` : undefined}
             />
-            <Fact
+            <Stat
+              className="sl-fact"
               label="Interest to go"
               value={known && base.interest !== null ? money(base.interest) : '—'}
             />
@@ -413,8 +433,8 @@ function LoanCard({
             </p>
           ) : base.months === null ? (
             <p className="sl-warn small">
-              At {money(m.monthly)} a month, interest of about {money((m.balance * m.rate) / 1200)} a
-              month keeps up with what you pay, so this never gets paid off.
+              At {money(m.monthly)} a month, interest of about {money((m.balance * m.rate) / 1200)}{' '}
+              a month keeps up with what you pay, so this never gets paid off.
             </p>
           ) : null}
           {card && known && (
@@ -427,8 +447,7 @@ function LoanCard({
           )}
           {known && (
             <div className="sl-whatif">
-              <label className="field">
-                <span className="small">Pay extra each month</span>
+              <Field label={<span className="small">Pay extra each month</span>}>
                 <input
                   inputMode="decimal"
                   placeholder="$100"
@@ -436,7 +455,7 @@ function LoanCard({
                   onChange={(e) => setExtra(e.target.value)}
                   aria-label={`Extra monthly payment toward ${m.account.name}`}
                 />
-              </label>
+              </Field>
               {faster &&
                 (faster.months === null ? (
                   <p className="small muted">Still not enough to get ahead of the interest.</p>
@@ -446,7 +465,9 @@ function LoanCard({
                     {base.months !== null && base.months > faster.months && (
                       <>
                         , <b>{duration(base.months - faster.months)}</b> sooner, saving{' '}
-                        <b className="good">{money((base.interest ?? 0) - (faster.interest ?? 0))}</b>{' '}
+                        <b className="good">
+                          {money((base.interest ?? 0) - (faster.interest ?? 0))}
+                        </b>{' '}
                         in interest
                       </>
                     )}
@@ -476,7 +497,9 @@ function LoanCard({
                   <li key={p.id}>
                     <span className="muted num">{dayLabel(p.day)}</span>
                     <span className="grow">
-                      {account ? `From ${accountLabel(account)}` : 'From an account not connected here'}
+                      {account
+                        ? `From ${accountLabel(account)}`
+                        : 'From an account not connected here'}
                     </span>
                     <span className="num">{moneyExact(-p.amount)}</span>
                   </li>
@@ -580,7 +603,8 @@ function SavingsCard({
   const whatRate = rate.trim() === '' ? null : Number(rate.replace('%', ''));
   const trying = whatMonthly !== null || (whatRate !== null && Number.isFinite(whatRate));
   const altMonthly = whatMonthly ?? m.monthly;
-  const altRate = whatRate !== null && Number.isFinite(whatRate) ? Math.min(50, Math.max(0, whatRate)) : m.rate;
+  const altRate =
+    whatRate !== null && Number.isFinite(whatRate) ? Math.min(50, Math.max(0, whatRate)) : m.rate;
   const horizons: { label: string; months: number }[] = [
     { label: 'In 1 year', months: 12 },
     { label: 'In 5 years', months: 60 },
@@ -619,12 +643,14 @@ function SavingsCard({
         <span className="muted small">{investment ? 'value' : 'saved'}</span>
       </div>
       <div className="sl-facts">
-        <Fact
+        <Stat
+          className="sl-fact"
           label={rateLabel(m)}
           value={pct(m.rate)}
           note={rateNote[m.rateFrom]}
         />
-        <Fact
+        <Stat
+          className="sl-fact"
           label="Adding"
           value={m.monthly > 0 ? `${money(m.monthly)}/mo` : '—'}
           note={
@@ -633,8 +659,8 @@ function SavingsCard({
               : m.monthlyFrom === 'budget'
                 ? 'planned in your budget'
                 : m.monthlyFrom === 'goals'
-                ? 'planned by your savings goals'
-                : 'no transfers in lately'
+                  ? 'planned by your savings goals'
+                  : 'no transfers in lately'
           }
         />
       </div>
@@ -652,31 +678,31 @@ function SavingsCard({
               <td className="muted">{h.label}</td>
               <td className="r num">{money(grow(m.balance, m.rate, m.monthly, h.months))}</td>
               {trying && (
-                <td className="r num what">{money(grow(m.balance, altRate, altMonthly, h.months))}</td>
+                <td className="r num what">
+                  {money(grow(m.balance, altRate, altMonthly, h.months))}
+                </td>
               )}
             </tr>
           ))}
         </tbody>
       </table>
       <div className="sl-whatif two">
-        <label className="field">
-          <span className="small">What if I added a month</span>
+        <Field label={<span className="small">What if I added a month</span>}>
           <input
             inputMode="decimal"
             placeholder={money(m.monthly)}
             value={monthly}
             onChange={(e) => setMonthly(e.target.value)}
           />
-        </label>
-        <label className="field">
-          <span className="small">at a rate of</span>
+        </Field>
+        <Field label={<span className="small">at a rate of</span>}>
           <input
             inputMode="decimal"
             placeholder={pct(m.rate)}
             value={rate}
             onChange={(e) => setRate(e.target.value)}
           />
-        </label>
+        </Field>
       </div>
       <label className="choice sl-retire-toggle">
         <input
@@ -686,7 +712,7 @@ function SavingsCard({
         />
         <span>Count toward retirement</span>
       </label>
-      {error && <p className="error small">{error}</p>}
+      <ErrorText text={error} />
     </article>
   );
 }
@@ -703,22 +729,15 @@ function Retirement({
   const setRetirement = useMutation(api.plans.setRetirement);
   const [editing, setEditing] = useState(false);
   const [month, setMonth] = useState(retireOn ?? '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useSubmit();
   const outlook = retirementOutlook(models, today, retireOn);
   const included = models.filter((m) => m.kind === 'savings' && m.retirement);
 
   async function submit(value: string | null) {
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       await setRetirement({ retireOn: value });
       setEditing(false);
-    } catch (e) {
-      setError(reason(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   const form = (
@@ -771,7 +790,7 @@ function Retirement({
           </div>
         </div>
         {form}
-        {error && <p className="error small">{error}</p>}
+        <ErrorText text={error} />
       </section>
     );
 
@@ -803,7 +822,7 @@ function Retirement({
         )}
       </div>
       {editing && form}
-      {error && <p className="error small">{error}</p>}
+      <ErrorText text={error} />
       <div className="sl-retire-stats">
         <div>
           <span className="small">Projected savings</span>

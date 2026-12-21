@@ -55,4 +55,7 @@ export interface Task {
   createdAt: number;
   endedAt: number | null;
   timeLogs: TimeLog[];
+  // Start times of sessions deleted here. Sessions have no ids of their own, so
+  // this keeps a sync merge from bringing a deleted session back.
+  deletedLogs?: number[];
 }

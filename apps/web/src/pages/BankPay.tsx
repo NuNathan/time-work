@@ -23,8 +23,8 @@ import {
 import { usePersonData } from '../data';
 import { Dialog, WorkplaceDialog } from '../dialogs';
 import { dayLabel, money, moneyExact } from '../format';
-import { reason } from '../records';
-import { Empty, Icon } from '../ui';
+import { useSubmit } from '../submit';
+import { Empty, ErrorText, Field, Icon, Panel } from '../ui';
 import { useViewer } from '../viewer';
 
 type Rule = FunctionReturnType<typeof api.bank.payRules>[number];
@@ -44,9 +44,19 @@ const kinds: { value: Kind; afterTax: boolean; label: string; note: string }[] =
     label: 'Pay with no tax taken off',
     note: 'Contract, freelance or gig payments. Added as pay as deposited, and you owe the tax on it.',
   },
-  { value: 'tips', afterTax: false, label: 'Tips', note: 'Cash or card tips you deposit yourself.' },
+  {
+    value: 'tips',
+    afterTax: false,
+    label: 'Tips',
+    note: 'Cash or card tips you deposit yourself.',
+  },
   { value: 'bonus', afterTax: true, label: 'Bonus', note: 'A bonus paid after tax.' },
-  { value: 'other', afterTax: false, label: 'Other pay', note: 'Added as other pay, as deposited.' },
+  {
+    value: 'other',
+    afterTax: false,
+    label: 'Other pay',
+    note: 'Added as other pay, as deposited.',
+  },
   {
     value: 'track',
     afterTax: false,
@@ -55,8 +65,8 @@ const kinds: { value: Kind; afterTax: boolean; label: string; note: string }[] =
   },
 ];
 const kindLabel = (r: Pick<RuleData, 'kind' | 'afterTax'>) =>
-  kinds.find((k) => k.value === r.kind && (k.value !== 'pay' || k.afterTax === r.afterTax))?.label ??
-  'Pay';
+  kinds.find((k) => k.value === r.kind && (k.value !== 'pay' || k.afterTax === r.afterTax))
+    ?.label ?? 'Pay';
 
 /** The middle deposit, rounded to cents. */
 function usual(amounts: number[]) {
@@ -74,7 +84,13 @@ const frequencies = [
   { value: 1, label: 'Yearly' },
 ];
 
-export function Pay({ overview, openSettings }: { overview: BankOverview; openSettings: () => void }) {
+export function Pay({
+  overview,
+  openSettings,
+}: {
+  overview: BankOverview;
+  openSettings: () => void;
+}) {
   const on = overview.settings.pay;
   const rules = useQuery(api.bank.payRules, on ? {} : 'skip');
   const { txns, accounts, loading, today } = useSpendingTransactions(180, on);
@@ -130,10 +146,7 @@ export function Pay({ overview, openSettings }: { overview: BankOverview; openSe
           </div>
         </div>
       )}
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Pay rules</h2>
-        </div>
+      <Panel title="Pay rules">
         {!rules.length ? (
           <p className="muted">
             No rules yet. Pick a deposit below to say which workplace it’s from and how to count it.
@@ -169,12 +182,8 @@ export function Pay({ overview, openSettings }: { overview: BankOverview; openSe
             })}
           </div>
         )}
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Deposits found</h2>
-          <span className="muted small">Last six months</span>
-        </div>
+      </Panel>
+      <Panel title="Deposits found" note="Last six months">
         {!open.length ? (
           <p className="muted">
             {sources.length
@@ -212,7 +221,7 @@ export function Pay({ overview, openSettings }: { overview: BankOverview; openSe
           Timework looks for payroll and cash deposits. Transfers, including money from household
           members, are left out.
         </p>
-      </section>
+      </Panel>
       {creating && (
         <WorkplaceDialog
           initialName={creating.source?.kind === 'source' ? creating.source.name : undefined}
@@ -285,16 +294,21 @@ function RuleDialog({
   const sourceAccount = rule?.rule.accountId ?? source?.accountId;
   const [workplaceId, setWorkplaceId] = useState(base.workplaceId);
   const [choice, setChoice] = useState(
-    Math.max(0, kinds.findIndex((k) => k.value === base.kind && (k.value !== 'pay' || k.afterTax === base.afterTax))),
+    Math.max(
+      0,
+      kinds.findIndex(
+        (k) => k.value === base.kind && (k.value !== 'pay' || k.afterTax === base.afterTax),
+      ),
+    ),
   );
   const [perYearValue, setPerYear] = useState(base.perYear);
   const [from, setFrom] = useState(base.from);
   const [onlyAccount, setOnlyAccount] = useState(!!base.accountId);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
   const kind = kinds[choice];
   const place = workplaces.find((w) => w.id === workplaceId) ?? workplaces[0];
-  const paysHourly = place.hourlyRate !== null || hourly.has(place.id) || (place.hoursEntries?.length ?? 0) > 0;
+  const paysHourly =
+    place.hourlyRate !== null || hourly.has(place.id) || (place.hoursEntries?.length ?? 0) > 0;
   const account = accounts.find((a) => a.id === sourceAccount);
   const selfEmployed = employmentOf(place) === 'self';
   // Deposits are added as they are: nothing was withheld, or the workplace
@@ -328,15 +342,15 @@ function RuleDialog({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       await save({
         ...(rule ? { id: rule.id } : {}),
         rule: {
           match: base.match,
           name: base.name,
-          ...(onlyAccount && sourceAccount ? { accountId: sourceAccount as Id<'bankAccounts'> } : {}),
+          ...(onlyAccount && sourceAccount
+            ? { accountId: sourceAccount as Id<'bankAccounts'> }
+            : {}),
           workplaceId: place.id,
           kind: kind.value,
           afterTax: kind.afterTax && !selfEmployed,
@@ -345,18 +359,13 @@ function RuleDialog({
         },
       });
       onClose();
-    } catch (err) {
-      setError(reason(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <Dialog title={`Match ${base.name}`} onClose={onClose}>
       <form className="dialog-body" onSubmit={submit}>
-        <label className="field">
-          Workplace
+        <Field label="Workplace">
           <select value={place.id} onChange={(e) => setWorkplaceId(e.target.value)}>
             {workplaces.map((w) => (
               <option key={w.id} value={w.id}>
@@ -364,7 +373,7 @@ function RuleDialog({
               </option>
             ))}
           </select>
-        </label>
+        </Field>
         <fieldset className="choices">
           <legend>These deposits are</legend>
           {kinds.map((k, i) => (
@@ -392,8 +401,7 @@ function RuleDialog({
           </p>
         )}
         {kind.afterTax && !asDeposited && (
-          <label className="field">
-            How often you’re paid
+          <Field label="How often you’re paid">
             <select value={perYearValue} onChange={(e) => setPerYear(Number(e.target.value))}>
               {frequencies.map((f) => (
                 <option key={f.value} value={f.value}>
@@ -402,7 +410,7 @@ function RuleDialog({
               ))}
             </select>
             <span className="muted small">Used to estimate the tax taken off each paycheque.</span>
-          </label>
+          </Field>
         )}
         {sampleGross !== null && (
           <p className="muted small">
@@ -411,13 +419,12 @@ function RuleDialog({
           </p>
         )}
         {kind.value !== 'track' && (
-          <label className="field">
-            Add deposits from
+          <Field label="Add deposits from">
             <input type="date" value={from} max={today} onChange={(e) => setFrom(e.target.value)} />
             <span className="muted small">
               Earlier deposits are left alone, so pay you entered yourself isn’t counted twice.
             </span>
-          </label>
+          </Field>
         )}
         {account && (
           <label className="choice">
@@ -436,11 +443,7 @@ function RuleDialog({
             entries you deleted stay deleted.
           </p>
         )}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
+        <ErrorText text={error} />
         <div className="dialog-actions">
           <span className="grow" />
           <button type="button" className="button quiet" onClick={onClose}>
@@ -457,19 +460,12 @@ function RuleDialog({
 
 function RemoveRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
   const remove = useMutation(api.bank.removePayRule);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function go(removeEntries: boolean) {
-    setBusy(true);
-    try {
+  const { busy, error, run } = useSubmit();
+  const go = (removeEntries: boolean) =>
+    run(async () => {
       await remove({ id: rule.id, removeEntries });
       onClose();
-    } catch (e) {
-      setError(reason(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   return (
     <Dialog title="Delete this rule?" onClose={onClose}>
       <div className="dialog-body">
@@ -478,7 +474,7 @@ function RemoveRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
           {rule.imported > 0 &&
             ` It has added ${rule.imported} pay entr${rule.imported === 1 ? 'y' : 'ies'}. Keep them, or delete them too?`}
         </p>
-        {error && <p className="error small">{error}</p>}
+        <ErrorText text={error} />
         <div className="dialog-actions">
           <span className="grow" />
           <button className="button quiet" onClick={onClose}>

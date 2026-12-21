@@ -1,18 +1,24 @@
-import type { FunctionReturnType } from 'convex/server';
-import type { api } from '@backend/_generated/api';
+// Sign-in error wording for the web and phone apps. Plain module: no Convex
+// functions here, only the messages for the errors that auth.ts returns.
+import type { RegisteredMutation } from 'convex/server';
+import type { signIn, signInWithCode, signUp } from './auth';
 
-type Failure<F> = Extract<F, { status: 'error' }> extends { userError: infer E } ? E : never;
+type Failure<F> =
+  F extends RegisteredMutation<'public', never, infer R>
+    ? Extract<Awaited<R>, { status: 'error' }> extends { userError: infer E }
+      ? E
+      : never
+    : never;
 export type AuthError =
-  | Failure<FunctionReturnType<typeof api.auth.signUp>>
-  | Failure<FunctionReturnType<typeof api.auth.signIn>>
-  | Failure<FunctionReturnType<typeof api.auth.signInWithCode>>;
+  Failure<typeof signUp> | Failure<typeof signIn> | Failure<typeof signInWithCode>;
 
-// Same wording as the phone app (apps/mobile/components/work/account.tsx).
 export function authMessage(error: AuthError): string {
   switch (error.error) {
     case 'INVALID_CREDENTIALS':
     case 'USER_NOT_FOUND':
       return 'That email and password don’t match an account.';
+    case 'SIGN_UP_CLOSED':
+      return 'Sign-up is invite-only, and this email isn’t on the list.';
     case 'USERNAME_TAKEN':
       return 'This email is already registered. Try signing in.';
     case 'USERNAME_TOO_SHORT':

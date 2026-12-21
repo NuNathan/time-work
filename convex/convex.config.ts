@@ -22,6 +22,10 @@ const app = defineApp({
     // `openssl rand -hex 32`. Losing or changing it makes stored bank data
     // unreadable; reconnecting the banks fetches it again.
     BANK_DATA_KEY: v.string(),
+    // Who may create an account: email addresses, and whole domains written
+    // as @example.com, separated by commas or spaces. Leave it blank or unset
+    // to let anyone sign up. Existing accounts can always sign in.
+    SIGNUP_EMAILS: v.optional(v.string()),
   },
 });
 app.use(migrations);

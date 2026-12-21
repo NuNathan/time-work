@@ -2,6 +2,26 @@ import tables from './tax-brackets.json';
 import type { Province } from './profile';
 
 type YearTable = (typeof tables)[keyof typeof tables];
+type TaxYear = keyof typeof tables;
+const tableYears = Object.keys(tables).map(Number).sort((a, b) => a - b);
+
+/** The oldest year with tax tables. */
+export const firstTaxYear = tableYears[0];
+/** The newest year with tax tables. */
+export const latestTaxYear = tableYears[tableYears.length - 1];
+
+/**
+ * The tax tables to use for a year: its own, or the closest year that has
+ * tables. A new year uses the last known rates until its tables are added.
+ */
+export function taxYearFor(year: number): number {
+  return tableYears.filter((y) => y <= year).at(-1) ?? tableYears[0];
+}
+export const taxTable = (year: number): YearTable => tables[String(taxYearFor(year)) as TaxYear];
+
+/** Years in the list that have no tables of their own, so use another year's rates. */
+export const borrowedYears = (years: Iterable<number>) =>
+  [...new Set(years)].filter((y) => taxYearFor(y) !== y).sort((a, b) => a - b);
 const sum = (m: Map<number, number>, year: number) => m.get(year) ?? 0;
 const band = (income: number, from: number, to: number) => Math.max(0, Math.min(income, to) - from);
 
@@ -94,8 +114,8 @@ export function estimateTaxes(
     qpip = 0;
   const qc = province === 'QC';
   for (const [year, total] of annual) {
-    const t = tables[String(year) as keyof typeof tables];
-    if (!t || !t.regions[province]) return null;
+    const t = taxTable(year);
+    if (!t.regions[province]) return null;
     const income = Math.max(0, total - sum(takeHome, year));
     const business = Math.min(income, sum(self, year));
     const employmentIncome = income - business;
@@ -148,5 +168,7 @@ export function estimateTaxes(
     totalTax,
     netIncome: gross - totalTax,
     effectiveRate: gross ? totalTax / gross : 0,
+    // Years estimated with another year's rates, with the year whose rates they use.
+    borrowed: borrowedYears(annual.keys()).map((year) => ({ year, rates: taxYearFor(year) })),
   };
 }

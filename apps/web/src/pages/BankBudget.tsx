@@ -1,12 +1,9 @@
-import { useMemo, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
 import {
   budgetCategoryFor,
-  cadenceLabel,
   coveredBy,
-  detectRecurring,
-  estimateBudget,
   matchSpending,
   monthFlow,
   sourceName,
@@ -14,389 +11,22 @@ import {
   type BankTxn,
   type FlowLine,
 } from '@timework/core/bank';
-import { sharedDuplicates, type MemberPayment } from '@timework/core/budget';
+import { type MemberPayment } from '@timework/core/budget';
 import { isInterest } from '@timework/core/projection';
 import { isSavings } from '../plans-data';
-import { shiftDay, useBankOverview, useSpendingTransactions, useToday } from '../bank-data';
-import { newId, type BudgetScope, type BudgetState, type Category } from '../budget-data';
+import { useBankOverview, useToday } from '../bank-data';
+import { type BudgetScope, type Category } from '../budget-data';
 import { dayLabel, money, moneyExact, monthLong } from '../format';
-import { reason } from '../records';
+import { useSubmit } from '../submit';
 import { PaceBar, paceScale } from '../charts';
-import { Icon, Stat, Tabs } from '../ui';
+import { ErrorText, Icon, Stat, Tabs } from '../ui';
 import { useViewer } from '../viewer';
-import { bundle, toRows, type Draft } from './Plan';
+import { bundle } from './plan';
 
 // Where the bank meets the budget: starting a budget from past spending,
 // regular costs that aren't in the plan yet, shared bills found from
 // transfers between household members, and logging bank transactions as
 // spending. Nothing is saved until the person adds it and saves the plan.
-
-const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
-const SHARED_BILLS = ['Rent', 'Mortgage', 'Utilities', 'Internet and phone'];
-
-export function PlanFromBank({
-  scope,
-  state,
-  draft,
-  onChange,
-}: {
-  scope: BudgetScope;
-  state: BudgetState;
-  draft?: Draft;
-  onChange: (value: Draft) => void;
-}) {
-  const overview = useBankOverview();
-  const on = !!overview?.settings.transactions;
-  const { txns, loading, today } = useSpendingTransactions(180, on);
-  const transfers = useQuery(
-    api.bank.householdTransfers,
-    scope === 'household' && on ? { from: shiftDay(today, -100), to: today } : 'skip',
-  );
-  const dismiss = useMutation(api.bank.dismiss);
-  const { people } = useViewer();
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
-  const [showAll, setShowAll] = useState(false);
-  const current: Draft = draft ?? {
-    income: state.budget?.income ?? { source: 'tracked' },
-    categories: toRows(state.budget?.categories ?? []),
-  };
-  const shared = scope === 'me' ? (state.household?.items ?? []) : [];
-  const names = [...current.categories.map((c) => c.name), ...shared.map((c) => c.name)];
-  const recurring = useMemo(() => detectRecurring(txns, today), [txns, today]);
-
-  if (!overview) return null;
-  if (!overview.items.length || !on) {
-    if (current.categories.length) return null;
-    return (
-      <p className="muted small bank-plan-hint">
-        <Icon name="bank" size={15} />{' '}
-        {overview.items.length
-          ? 'Turn on transactions in Banking to start this budget from what you actually spend.'
-          : 'Connect your bank in Banking to start this budget from what you actually spend.'}{' '}
-        <a href="#/bank">Open Banking</a>
-      </p>
-    );
-  }
-  if (loading) return null;
-  const hidden = new Set(overview.dismissed);
-  const add = (cats: Omit<Category, 'id'>[]) =>
-    onChange({
-      income: current.income,
-      categories: [
-        ...current.categories,
-        ...toRows(
-          cats
-            .slice(0, Math.max(0, 40 - current.categories.length))
-            .map((c) => ({ ...c, id: newId() })),
-        ),
-      ],
-    });
-  const hide = (key: string) => void dismiss({ key, hidden: true });
-
-  if (scope === 'household') {
-    const name = (id: string) => firstName(people.find((p) => p.userId === id)?.name ?? 'Someone');
-    const matched = (transfers?.regular ?? []).filter(
-      (r) =>
-        r.bill &&
-        !hidden.has(`shared:${r.from}:${r.to}:${r.bill.category}`) &&
-        !coveredBy({ name: r.bill.category, category: r.bill.category }, names),
-    );
-    const mine = recurring.filter(
-      (r) =>
-        SHARED_BILLS.includes(r.category) && !hidden.has('cost:' + r.key) && !coveredBy(r, names),
-    );
-    if (!matched.length && !mine.length && transfers?.sharing !== false) return null;
-    return (
-      <section className="panel bank-suggest">
-        <div className="panel-head">
-          <h2>
-            <Icon name="bank" size={18} /> Shared bills from your bank
-          </h2>
-        </div>
-        {transfers && !transfers.sharing && (
-          <p className="muted small">
-            Turn on household transfers in <a href="#/bank">Banking</a> to match e-transfers between
-            members, like rent, to the bills they pay.
-          </p>
-        )}
-        <div className="list">
-          {matched.map((r) => {
-            const bill = r.bill!;
-            const percent = Math.min(100, Math.max(0, Math.round((r.amount / bill.monthly) * 100)));
-            return (
-              <div key={r.from + r.to + bill.category}>
-                <span className="grow">
-                  <b>{bill.category}</b> <span className="num">{money(bill.monthly)}</span> a month
-                  <span className="muted small block">
-                    {name(r.from)} sends {name(r.to)} {money(r.amount)} most months, which lines up
-                    with {name(r.to)}’s {bill.category.toLowerCase()} payment. Split {name(r.from)}{' '}
-                    {percent}%, {name(r.to)} {100 - percent}%.
-                  </span>
-                </span>
-                <button
-                  className="button small"
-                  onClick={() =>
-                    add([
-                      {
-                        name: bill.category,
-                        amount: Math.ceil(bill.monthly),
-                        kind: 'spending',
-                        split: {
-                          mode: 'custom',
-                          shares: [
-                            { userId: r.from, percent },
-                            { userId: r.to, percent: 100 - percent },
-                          ],
-                        },
-                      },
-                    ])
-                  }
-                >
-                  Add
-                </button>
-                <button
-                  className="button quiet small"
-                  onClick={() => hide(`shared:${r.from}:${r.to}:${bill.category}`)}
-                >
-                  Hide
-                </button>
-              </div>
-            );
-          })}
-          {mine.map((r) => (
-            <div key={r.key}>
-              <span className="grow">
-                <b>{r.name}</b> <span className="num">{money(r.monthly)}</span> a month
-                <span className="muted small block">
-                  {cadenceLabel[r.cadence]} {r.category.toLowerCase()} payment from your bank
-                </span>
-              </span>
-              <button
-                className="button small"
-                onClick={() =>
-                  add([
-                    {
-                      name: r.name.slice(0, 40),
-                      amount: Math.ceil(r.monthly),
-                      kind: 'spending',
-                      split: { mode: 'equal' },
-                    },
-                  ])
-                }
-              >
-                Add as shared
-              </button>
-              <button className="button quiet small" onClick={() => hide('cost:' + r.key)}>
-                Hide
-              </button>
-            </div>
-          ))}
-        </div>
-        <p className="muted small">Adding puts it in the plan below. Save the plan to keep it.</p>
-      </section>
-    );
-  }
-
-  // No budget yet: offer to start from what was spent. Regular payments get
-  // their own lines and are left out of their category's average, so ticking
-  // or unticking one moves its cost between the two.
-  if (!current.categories.length) {
-    const sharedNames = shared.map((c) => c.name);
-    // Same rule as the later suggestions: only a shared line with this name
-    // hides it. A shared line for its category, like Entertainment, might
-    // already cover it, so it starts unticked with a note.
-    const byName = (r: { name: string }) =>
-      coveredBy({ name: r.name, category: r.name }, sharedNames);
-    const regular = recurring
-      .filter((r) => !hidden.has('cost:' + r.key) && !byName(r))
-      .slice(0, 20);
-    const sharedAs = new Map(
-      regular.map((r) => [
-        r.key,
-        coveredBy({ name: r.category, category: r.category }, sharedNames),
-      ]),
-    );
-    const isPicked = (key: string) =>
-      picked[key] ?? !(key.startsWith('r:') && sharedAs.get(key.slice(2)));
-    const own = new Set(regular.filter((r) => isPicked('r:' + r.key)).map((r) => r.key));
-    const rows = estimateBudget(txns, today, own).filter(
-      (c) => !sharedDuplicates([c], shared).length,
-    );
-    if (!rows.length && !regular.length) return null;
-    // Regular payments in the same category become a group, like Netflix and
-    // Spotify in Entertainment, along with the rest of that category's spending.
-    const picks = regular.filter((r) => own.has(r.key));
-    const pickedRows = rows.filter((c) => isPicked('c:' + c.name));
-    const grouped = new Set(
-      [...new Set(picks.map((r) => r.category))].filter(
-        (category) =>
-          picks.filter((r) => r.category === category).length +
-            (pickedRows.some((c) => c.name === category) ? 1 : 0) >=
-          2,
-      ),
-    );
-    const lines: { name: string; amount: number; group?: string }[] = [
-      ...picks.map((r) => ({
-        name: r.name.slice(0, 40),
-        amount: Math.ceil(r.monthly),
-        ...(grouped.has(r.category) ? { group: r.category } : {}),
-      })),
-      ...pickedRows.map((c) =>
-        grouped.has(c.name)
-          ? {
-              name: `Other ${c.name.toLowerCase()}`.slice(0, 40),
-              amount: c.amount,
-              group: c.name,
-            }
-          : c,
-      ),
-    ];
-    // A regular payment can share a name with a category, like Rent: one line.
-    const merged = new Map<string, { name: string; amount: number; group?: string }>();
-    for (const l of lines) {
-      const k = l.name.trim().toLowerCase();
-      const seen = merged.get(k);
-      merged.set(k, seen ? { ...seen, amount: seen.amount + l.amount } : l);
-    }
-    const chosen = [...merged.values()];
-    const total = chosen.reduce((sum, c) => sum + c.amount, 0);
-    const pick = (key: string) => (e: ChangeEvent<HTMLInputElement>) =>
-      setPicked({ ...picked, [key]: e.target.checked });
-    return (
-      <section className="panel bank-suggest">
-        <div className="panel-head">
-          <h2>
-            <Icon name="bank" size={18} /> Start from your bank
-          </h2>
-        </div>
-        <p className="muted">
-          Here’s what you spent in an average month lately. Regular payments get their own line, and
-          everything else is grouped by category. Untick anything you don’t want, then adjust the
-          amounts in your plan.
-        </p>
-        {regular.length > 0 && (
-          <>
-            <h3 className="bank-group-title">Regular payments</h3>
-            <div className="list compact">
-              {regular.map((r) => (
-                <label key={r.key} className="bank-pick">
-                  <input
-                    type="checkbox"
-                    checked={isPicked('r:' + r.key)}
-                    onChange={pick('r:' + r.key)}
-                  />
-                  <span className="grow">
-                    {r.name}
-                    <span className="muted small block">
-                      {cadenceLabel[r.cadence]}, usually {moneyExact(r.typical)} · {r.category}
-                      {sharedAs.get(r.key) &&
-                        ` · may already be in the household’s ${sharedAs.get(r.key)}`}
-                    </span>
-                  </span>
-                  <span className="num">{money(Math.ceil(r.monthly))}</span>
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-        {rows.length > 0 && (
-          <>
-            <h3 className="bank-group-title">
-              {regular.length ? 'Everything else, by category' : 'By category'}
-            </h3>
-            <div className="list compact">
-              {rows.map((c) => (
-                <label key={c.name} className="bank-pick">
-                  <input
-                    type="checkbox"
-                    checked={isPicked('c:' + c.name)}
-                    onChange={pick('c:' + c.name)}
-                  />
-                  <span className="grow">{c.name}</span>
-                  <span className="num">{money(c.amount)}</span>
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-        <div className="row">
-          <button
-            className="button"
-            disabled={!chosen.length}
-            onClick={() => add(chosen.map((c) => ({ ...c, kind: 'spending' })))}
-          >
-            Add {chosen.length} to my plan
-          </button>
-          <span className="muted small">
-            {money(total)} a month. Averages from the last 90 days; transfers and pay are left out,
-            and regular payments aren’t counted again in their category.
-            {grouped.size > 0 &&
-              ` Payments in the same category are grouped, like ${[...grouped][0]}; you can change groups in your plan.`}
-          </span>
-        </div>
-      </section>
-    );
-  }
-
-  // Only a line with the same name hides a cost; a matching category gets a note instead.
-  const fresh = recurring.filter(
-    (r) => !hidden.has('cost:' + r.key) && !coveredBy({ name: r.name, category: r.name }, names),
-  );
-  if (!fresh.length) return null;
-  const shown = showAll ? fresh : fresh.slice(0, 8);
-  return (
-    <section className="panel bank-suggest">
-      <div className="panel-head">
-        <h2>
-          <Icon name="bank" size={18} /> Regular costs from your bank
-        </h2>
-        <span className="muted small">Not in your plan yet</span>
-      </div>
-      <div className="list">
-        {shown.map((r) => (
-          <div key={r.key}>
-            <span className="grow">
-              <b>{r.name}</b> <span className="num">{money(r.monthly)}</span> a month
-              <span className="muted small block">
-                {cadenceLabel[r.cadence]}, usually {moneyExact(r.typical)} · last paid{' '}
-                {dayLabel(r.lastDay)}
-                {coveredBy({ name: r.category, category: r.category }, names) &&
-                  ` · may already be in ${r.category}`}
-              </span>
-            </span>
-            <button
-              className="button small"
-              onClick={() =>
-                add([
-                  {
-                    name: r.name.slice(0, 40),
-                    amount: Math.ceil(r.monthly),
-                    kind: 'spending',
-                    // Joins a group named after its category, if the plan has one.
-                    ...(current.categories.some((c) => c.group?.trim() === r.category)
-                      ? { group: r.category }
-                      : {}),
-                  },
-                ])
-              }
-            >
-              Add
-            </button>
-            <button className="button quiet small" onClick={() => hide('cost:' + r.key)}>
-              Hide
-            </button>
-          </div>
-        ))}
-      </div>
-      {fresh.length > shown.length && (
-        <button className="button quiet small" onClick={() => setShowAll(true)}>
-          Show {fresh.length - shown.length} more
-        </button>
-      )}
-      <p className="muted small">Adding puts it in the plan below. Save the plan to keep it.</p>
-    </section>
-  );
-}
 
 const monthEnd = (month: string) =>
   `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
@@ -423,8 +53,7 @@ export function BankSpending({
   const add = useMutation(api.budgets.addExpense);
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useSubmit();
   if (!on || !txns || !accounts || !categories.length) return null;
   const keep = new Set(accounts.filter((a) => spendingAccount(a.type)).map((a) => a.id as string));
   const list = txns.filter(
@@ -447,9 +76,7 @@ export function BankSpending({
   const ready = list.filter((t) => categoryFor(t));
 
   async function record(items: BankTxn[]) {
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       for (const t of items)
         await add({
           scope,
@@ -459,11 +86,7 @@ export function BankSpending({
           note: sourceName(t).slice(0, 80),
           bankKey: t.id,
         });
-    } catch (e) {
-      setError(reason(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -505,7 +128,7 @@ export function BankSpending({
               </div>
             ))}
           </div>
-          {error && <p className="error small">{error}</p>}
+          <ErrorText text={error} />
           {ready.length > 1 && (
             <button
               className="button secondary small"
@@ -573,7 +196,13 @@ export type SavedRow = {
 function savedRows(
   categories: Category[],
   txns: BankTxn[],
-  accounts: { id: string; name: string; mask: string | null; type: string; subtype: string | null }[],
+  accounts: {
+    id: string;
+    name: string;
+    mask: string | null;
+    type: string;
+    subtype: string | null;
+  }[],
   /** Moves between the person's own accounts. */
   moved: Set<string>,
 ): SavedRow[] {
@@ -699,8 +328,34 @@ export function useMonthVsBudget(
     const spent = rows.reduce((a, r) => a + spentOf(r.txns), 0);
     const extra = match.unplanned.reduce((a, l) => a + l.amount, 0);
     const saved = savedRows(categories, txns, accounts, new Set(flow.moved.map((t) => t.id)));
-    return { month, today, pace, flow, match, rows, saved, planned, spent, extra, left: planned - spent };
-  }, [on, txns, accounts, mineLogged, ourLogged, payments, categories, shared, myShare, household, me.id, month, today]);
+    return {
+      month,
+      today,
+      pace,
+      flow,
+      match,
+      rows,
+      saved,
+      planned,
+      spent,
+      extra,
+      left: planned - spent,
+    };
+  }, [
+    on,
+    txns,
+    accounts,
+    mineLogged,
+    ourLogged,
+    payments,
+    categories,
+    shared,
+    myShare,
+    household,
+    me.id,
+    month,
+    today,
+  ]);
 }
 
 /**
@@ -708,6 +363,223 @@ export function useMonthVsBudget(
  * against its plan, and everything that came in and went out. Moves between
  * the person's own accounts, like paying the credit card, cancel out.
  */
+const times = (ratio: number) => (ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)) + '×';
+
+/** A line's bank transactions, newest first. */
+function TxnList({ txns: list }: { txns: BankTxn[] }) {
+  return (
+    <div className="flow-txns">
+      {[...list]
+        .sort((a, b) => b.day.localeCompare(a.day))
+        .map((t) => (
+          <div key={t.id}>
+            <span className="muted small num bank-day">{dayLabel(t.day)}</span>
+            <span className="grow">
+              {sourceName(t)}
+              {t.pending && <span className="muted small"> · pending</span>}
+            </span>
+            <span className={'num' + (t.amount < 0 ? ' good' : '')}>
+              {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
+            </span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** A budget line against this month's spending, opening to its transactions or lines. */
+function BudgetLine({
+  row: r,
+  child = false,
+  pace,
+  scale,
+  open,
+  toggle,
+}: {
+  row: Row;
+  child?: boolean;
+  pace: number;
+  scale: number;
+  open: ReadonlySet<string>;
+  toggle: (key: string) => void;
+}) {
+  const used = spentOf(r.txns);
+  const rest = r.planned - used;
+  const over = rest < -0.005;
+  const ahead = !over && r.planned > 0 && used > r.planned * pace + 0.5;
+  const ratio = r.planned > 0 ? used / r.planned : used > 0 ? 1 : 0;
+  const expanded = open.has(r.key);
+  const status = over
+    ? { text: `${money(-rest)} over`, css: 'over' }
+    : r.planned === 0
+      ? { text: 'Not planned', css: 'over' }
+      : ahead
+        ? { text: 'Ahead of pace', css: 'ahead' }
+        : used === 0
+          ? { text: 'Nothing yet', css: 'idle' }
+          : { text: 'On track', css: 'ok' };
+  return (
+    <div className={'vs-row' + (child ? ' child' : '') + (r.children ? ' group' : '')}>
+      <button
+        type="button"
+        className="vs-line"
+        aria-expanded={expanded}
+        disabled={!r.txns.length && !r.children}
+        onClick={() => toggle(r.key)}
+      >
+        <span className="vs-name">
+          <Icon name={expanded ? 'down' : 'right'} size={14} />
+          <span>
+            {r.name}
+            <span className="muted small block">
+              {r.note ??
+                (r.children
+                  ? `${r.children.length} line${r.children.length === 1 ? '' : 's'}`
+                  : `${r.txns.length} transaction${r.txns.length === 1 ? '' : 's'}`)}
+            </span>
+          </span>
+        </span>
+        <PaceBar
+          used={used}
+          planned={r.planned}
+          pace={pace}
+          scale={scale}
+          tone={status.css as 'ok' | 'ahead' | 'over' | 'idle'}
+        />
+        <span className="num vs-spent">
+          {moneyExact(used)}
+          <span className="muted small block">of {money(r.planned)}</span>
+        </span>
+        <span className={'vs-status small ' + status.css}>
+          {over || r.planned === 0 ? status.text : `${money(rest)} left`}
+          {!over && r.planned > 0 && <span className="block">{status.text}</span>}
+          {over && r.planned > 0 && <span className="block">{times(ratio)} the plan</span>}
+        </span>
+      </button>
+      {expanded &&
+        (r.children ? (
+          <div className="vs-children">
+            {r.children.map((c) => (
+              <BudgetLine
+                key={c.key}
+                row={c}
+                child
+                pace={pace}
+                scale={scale}
+                open={open}
+                toggle={toggle}
+              />
+            ))}
+          </div>
+        ) : (
+          <TxnList txns={r.txns} />
+        ))}
+    </div>
+  );
+}
+
+/** A saving line and how much went into its account this month. */
+function SavedLine({
+  row: r,
+  open,
+  toggle,
+}: {
+  row: SavedRow;
+  open: ReadonlySet<string>;
+  toggle: (key: string) => void;
+}) {
+  const done = r.saved >= r.planned - 0.005;
+  const expanded = open.has(r.key);
+  const css = done ? 'ok' : r.saved <= 0 ? 'idle' : 'ok';
+  return (
+    <div className="vs-row">
+      <button
+        type="button"
+        className="vs-line"
+        aria-expanded={expanded}
+        disabled={!r.txns.length}
+        onClick={() => toggle(r.key)}
+      >
+        <span className="vs-name">
+          <Icon name={expanded ? 'down' : 'right'} size={14} />
+          <span>
+            {r.name}
+            <span className="muted small block">Into {r.account}</span>
+          </span>
+        </span>
+        <PaceBar used={Math.max(0, r.saved)} planned={r.planned} tone={css as 'ok' | 'idle'} />
+        <span className="num vs-spent">
+          {r.saved < 0 ? '−' : ''}
+          {moneyExact(Math.abs(r.saved))}
+          <span className="muted small block">of {money(r.planned)}</span>
+        </span>
+        <span className={'vs-status small ' + css}>
+          {done ? 'Done' : `${money(r.planned - Math.max(0, r.saved))} to go`}
+          <span className="block">
+            {r.saved < 0
+              ? 'More taken out than put in'
+              : done
+                ? 'Saved for the month'
+                : r.saved > 0
+                  ? 'On its way'
+                  : 'Nothing in yet'}
+          </span>
+        </span>
+      </button>
+      {expanded && <TxnList txns={r.txns} />}
+    </div>
+  );
+}
+
+/** One side of the month's money, in or out, by kind. */
+function FlowList({
+  side,
+  lines,
+  open,
+  toggle,
+}: {
+  side: 'in' | 'out';
+  lines: FlowLine[];
+  open: ReadonlySet<string>;
+  toggle: (key: string) => void;
+}) {
+  return (
+    <div className="flow-side">
+      <h3 className="bank-group-title">{side === 'in' ? 'Money in' : 'Money out'}</h3>
+      {!lines.length && <p className="muted small">Nothing yet.</p>}
+      <div className="list compact">
+        {lines.map((l) => {
+          const key = side + ':' + l.label;
+          const expanded = open.has(key);
+          return (
+            <div key={key} className="flow-line">
+              <button
+                type="button"
+                className="flow-toggle"
+                aria-expanded={expanded}
+                onClick={() => toggle(key)}
+              >
+                <Icon name={expanded ? 'down' : 'right'} size={14} />
+                <span className="grow">
+                  {l.label}{' '}
+                  <span className="muted small">
+                    {l.txns.length} transaction{l.txns.length === 1 ? '' : 's'}
+                  </span>
+                </span>
+                <span className={'num' + (side === 'in' ? ' good' : '')}>
+                  {side === 'in' ? '+' : '−'}
+                  {moneyExact(Math.abs(l.amount))}
+                </span>
+              </button>
+              {expanded && <TxnList txns={l.txns} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function MonthSoFar({
   categories,
   shared,
@@ -749,131 +621,9 @@ export function MonthSoFar({
 
   // Every line shares one scale, so overruns can be compared down the table.
   const scale = paceScale(
-    rows.flatMap((r) => [r, ...(r.children ?? [])]).map((r) => ({ used: spentOf(r.txns), planned: r.planned })),
-  );
-  const times = (ratio: number) => (ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)) + '×';
-
-  const txnList = (list: BankTxn[]) => (
-    <div className="flow-txns">
-      {[...list]
-        .sort((a, b) => b.day.localeCompare(a.day))
-        .map((t) => (
-          <div key={t.id}>
-            <span className="muted small num bank-day">{dayLabel(t.day)}</span>
-            <span className="grow">
-              {sourceName(t)}
-              {t.pending && <span className="muted small"> · pending</span>}
-            </span>
-            <span className={'num' + (t.amount < 0 ? ' good' : '')}>
-              {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
-            </span>
-          </div>
-        ))}
-    </div>
-  );
-
-  const budgetRow = (r: Row, child = false): ReactNode => {
-    const used = spentOf(r.txns);
-    const rest = r.planned - used;
-    const over = rest < -0.005;
-    const ahead = !over && r.planned > 0 && used > r.planned * pace + 0.5;
-    const ratio = r.planned > 0 ? used / r.planned : used > 0 ? 1 : 0;
-    const expanded = open.has(r.key);
-    const status = over
-      ? { text: `${money(-rest)} over`, css: 'over' }
-      : r.planned === 0
-        ? { text: 'Not planned', css: 'over' }
-        : ahead
-          ? { text: 'Ahead of pace', css: 'ahead' }
-          : used === 0
-            ? { text: 'Nothing yet', css: 'idle' }
-            : { text: 'On track', css: 'ok' };
-    return (
-      <div key={r.key} className={'vs-row' + (child ? ' child' : '') + (r.children ? ' group' : '')}>
-        <button
-          type="button"
-          className="vs-line"
-          aria-expanded={expanded}
-          disabled={!r.txns.length && !r.children}
-          onClick={() => toggle(r.key)}
-        >
-          <span className="vs-name">
-            <Icon name={expanded ? 'down' : 'right'} size={14} />
-            <span>
-              {r.name}
-              <span className="muted small block">
-                {r.note ??
-                  (r.children
-                    ? `${r.children.length} line${r.children.length === 1 ? '' : 's'}`
-                    : `${r.txns.length} transaction${r.txns.length === 1 ? '' : 's'}`)}
-              </span>
-            </span>
-          </span>
-          <PaceBar
-            used={used}
-            planned={r.planned}
-            pace={pace}
-            scale={scale}
-            tone={status.css as 'ok' | 'ahead' | 'over' | 'idle'}
-          />
-          <span className="num vs-spent">
-            {moneyExact(used)}
-            <span className="muted small block">of {money(r.planned)}</span>
-          </span>
-          <span className={'vs-status small ' + status.css}>
-            {over || r.planned === 0 ? status.text : `${money(rest)} left`}
-            {!over && r.planned > 0 && (
-              <span className="block">{status.text}</span>
-            )}
-            {over && r.planned > 0 && (
-              <span className="block">{times(ratio)} the plan</span>
-            )}
-          </span>
-        </button>
-        {expanded &&
-          (r.children ? (
-            <div className="vs-children">{r.children.map((c) => budgetRow(c, true))}</div>
-          ) : (
-            txnList(r.txns)
-          ))}
-      </div>
-    );
-  };
-
-  const flowList = (side: 'in' | 'out', lines: FlowLine[]) => (
-    <div className="flow-side">
-      <h3 className="bank-group-title">{side === 'in' ? 'Money in' : 'Money out'}</h3>
-      {!lines.length && <p className="muted small">Nothing yet.</p>}
-      <div className="list compact">
-        {lines.map((l) => {
-          const key = side + ':' + l.label;
-          const expanded = open.has(key);
-          return (
-            <div key={key} className="flow-line">
-              <button
-                type="button"
-                className="flow-toggle"
-                aria-expanded={expanded}
-                onClick={() => toggle(key)}
-              >
-                <Icon name={expanded ? 'down' : 'right'} size={14} />
-                <span className="grow">
-                  {l.label}{' '}
-                  <span className="muted small">
-                    {l.txns.length} transaction{l.txns.length === 1 ? '' : 's'}
-                  </span>
-                </span>
-                <span className={'num' + (side === 'in' ? ' good' : '')}>
-                  {side === 'in' ? '+' : '−'}
-                  {moneyExact(Math.abs(l.amount))}
-                </span>
-              </button>
-              {expanded && txnList(l.txns)}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    rows
+      .flatMap((r) => [r, ...(r.children ?? [])])
+      .map((r) => ({ used: spentOf(r.txns), planned: r.planned })),
   );
 
   return (
@@ -941,14 +691,16 @@ export function MonthSoFar({
                 <p className="vs-key small muted">
                   Each bar fills up as you spend that line’s plan for {monthLong(month)}.{' '}
                   <i className="vs-pace-key" aria-hidden="true" /> The mark is day{' '}
-                  {Number(today.slice(8, 10))} of {daysIn(month)}: spending past it means
-                  you’re going faster than an even pace through the month.{' '}
+                  {Number(today.slice(8, 10))} of {daysIn(month)}: spending past it means you’re
+                  going faster than an even pace through the month.{' '}
                   <i className="vs-over-key" aria-hidden="true" /> Stripes past the plan show how
                   far over a line went, faded past {times(scale)}.
                 </p>
               )}
               {!rows.length ? (
-                <p className="muted small">Save a budget to compare this month’s spending with it.</p>
+                <p className="muted small">
+                  Save a budget to compare this month’s spending with it.
+                </p>
               ) : (
                 <div className="vs-table">
                   <div className="vs-head small muted" aria-hidden="true">
@@ -957,76 +709,52 @@ export function MonthSoFar({
                     <span className="r">Spent this month</span>
                     <span className="r">Left</span>
                   </div>
-                  {rows.map((r) => budgetRow(r))}
+                  {rows.map((r) => (
+                    <BudgetLine
+                      key={r.key}
+                      row={r}
+                      pace={pace}
+                      scale={scale}
+                      open={open}
+                      toggle={toggle}
+                    />
+                  ))}
                 </div>
               )}
               {saved.length > 0 && (
                 <div className="vs-table vs-extra">
                   <h3 className="bank-group-title">Saved this month</h3>
-                  {saved.map((r) => {
-                    const done = r.saved >= r.planned - 0.005;
-                    const expanded = open.has(r.key);
-                    const css = done ? 'ok' : r.saved <= 0 ? 'idle' : 'ok';
-                    return (
-                      <div key={r.key} className="vs-row">
-                        <button
-                          type="button"
-                          className="vs-line"
-                          aria-expanded={expanded}
-                          disabled={!r.txns.length}
-                          onClick={() => toggle(r.key)}
-                        >
-                          <span className="vs-name">
-                            <Icon name={expanded ? 'down' : 'right'} size={14} />
-                            <span>
-                              {r.name}
-                              <span className="muted small block">Into {r.account}</span>
-                            </span>
-                          </span>
-                          <PaceBar
-                            used={Math.max(0, r.saved)}
-                            planned={r.planned}
-                            tone={css as 'ok' | 'idle'}
-                          />
-                          <span className="num vs-spent">
-                            {r.saved < 0 ? '−' : ''}
-                            {moneyExact(Math.abs(r.saved))}
-                            <span className="muted small block">of {money(r.planned)}</span>
-                          </span>
-                          <span className={'vs-status small ' + css}>
-                            {done
-                              ? 'Done'
-                              : `${money(r.planned - Math.max(0, r.saved))} to go`}
-                            <span className="block">
-                              {r.saved < 0 ? 'More taken out than put in' : done ? 'Saved for the month' : r.saved > 0 ? 'On its way' : 'Nothing in yet'}
-                            </span>
-                          </span>
-                        </button>
-                        {expanded && txnList(r.txns)}
-                      </div>
-                    );
-                  })}
+                  {saved.map((r) => (
+                    <SavedLine key={r.key} row={r} open={open} toggle={toggle} />
+                  ))}
                 </div>
               )}
               {match.unplanned.length > 0 && (
                 <div className="vs-table vs-extra">
                   <h3 className="bank-group-title">Not in your budget</h3>
-                  {match.unplanned.map((l) =>
-                    budgetRow({ key: 'extra:' + l.label, name: l.label, planned: 0, txns: l.txns }),
-                  )}
+                  {match.unplanned.map((l) => (
+                    <BudgetLine
+                      key={'extra:' + l.label}
+                      row={{ key: 'extra:' + l.label, name: l.label, planned: 0, txns: l.txns }}
+                      pace={pace}
+                      scale={scale}
+                      open={open}
+                      toggle={toggle}
+                    />
+                  ))}
                 </div>
               )}
               <p className="muted small">
-                Spending is matched to a line by what you logged from the bank, then by payee
-                (a line named “Netflix”), then by kind of spending (“Groceries” or a similar name like
+                Spending is matched to a line by what you logged from the bank, then by payee (a
+                line named “Netflix”), then by kind of spending (“Groceries” or a similar name like
                 “Food”), then by group. Refunds count against their line.
               </p>
             </>
           ) : (
             <>
               <div className="flow-columns">
-                {flowList('in', flow.in)}
-                {flowList('out', flow.out)}
+                <FlowList side="in" lines={flow.in} open={open} toggle={toggle} />
+                <FlowList side="out" lines={flow.out} open={open} toggle={toggle} />
               </div>
               <p className="muted small">
                 Chequing, savings and credit cards.

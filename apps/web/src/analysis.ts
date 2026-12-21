@@ -1,11 +1,8 @@
 import type { Province } from '@timework/core/profile';
-import tables from '@timework/core/tax-brackets.json';
 import { annual, type Line } from '@timework/core/ledger';
 import { estimateTaxes } from '@timework/core/taxes';
 import type { PersonLines } from './data';
 import { dayOf, monthOf, shiftMonth } from './format';
-
-export const taxYears = Object.keys(tables).map(Number).sort();
 
 // Categorical series colors, in the validated order (see the dataviz notes in
 // docs/design.md). People in a household take these in list order.

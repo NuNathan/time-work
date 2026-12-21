@@ -74,7 +74,9 @@ export function readBackup(contents: string): Backup {
       !rate(task.hourlyRate) ||
       !timestamp(task.createdAt) ||
       !(task.endedAt === null || timestamp(task.endedAt)) ||
-      !Array.isArray(task.timeLogs)
+      !Array.isArray(task.timeLogs) ||
+      (task.deletedLogs !== undefined &&
+        (!Array.isArray(task.deletedLogs) || !task.deletedLogs.every(timestamp)))
     )
       throw Error('Invalid, duplicate or unassigned shift or task in backup.');
     ids.add(task.id);

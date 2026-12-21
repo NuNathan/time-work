@@ -118,13 +118,23 @@ income is the sum of its members' own take-home pay, and each member's part
 of the shared costs appears in their personal budget. Household spending
 entries record who paid, for settling up.
 
+One member at a time edits the shared costs. The first change takes a lock
+that the page renews every 30 seconds while the edits are open. Others see
+who is editing, and their plan is read-only until that person saves or
+discards. A closed tab frees the lock within two minutes. Each save also
+checks the budget's `version`, so edits begun before someone else's save
+can't overwrite it. Moving lines to the household and adding a goal to its
+budget respect the lock too.
+
 ## How it works
 
 | Piece                                                                                 | Job                                                                                                                                                |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [convex/schema.ts](../convex/schema.ts)                                               | Synced records (`workplaces`, `tasks`, `hours`, `extra`), plus `households`, `members`, `budgets` and `expenses`.                                  |
 | [convex/sync.ts](../convex/sync.ts)                                                   | `push` saves a batch of changes. `pull` is a live query for rows committed after a cursor. The website passes `userId` to read a household member. |
-| [convex/households.ts](../convex/households.ts)                                       | Create, join, leave and manage a household. `canView` guards every read of someone else's data.                                                    |
+| [convex/access.ts](../convex/access.ts)                                               | Who is signed in, their household and budget. `canView` guards every read of someone else's data.                                                  |
+| [convex/records.ts](../convex/records.ts)                                             | `findRecord` and `writeRecord`: every write to a synced table goes through these.                                                                  |
+| [convex/households.ts](../convex/households.ts)                                       | Create, join, leave and manage a household.                                                                                                        |
 | [convex/budgets.ts](../convex/budgets.ts)                                             | Budgets and spending for a person or their household.                                                                                              |
 | [convex/account.ts](../convex/account.ts)                                             | `deleteAccount` (password required) and `deleteByEmail` for the terminal.                                                                       |
 | [packages/core/src/sync.ts](../packages/core/src/sync.ts)                             | Pure logic: turning app data into records and back, finding local changes, merging remote ones.                                                    |
@@ -149,11 +159,31 @@ timestamps only increase, so a device asks for rows after the last one it saw
 and never misses a change.
 
 **Conflicts.** When two devices edit the same record before syncing, the edit
-made later wins. Each change carries the time it was first seen on its device,
-and the server keeps whichever is newer. Shifts and tasks are the exception:
-their sessions from both devices are combined, so clocking in on a phone and
-adding a manual session on another keeps both. A session stopped on either
-device stays stopped.
+made later wins. Each change carries the time of its latest edit on its
+device, and the server keeps whichever is newer. Shifts and tasks are the
+exception: the server combines the sessions from both copies
+(`resolvePush` and `mergeTask` in
+[packages/core/src/sync.ts](../packages/core/src/sync.ts)), so clocking in
+on a phone that was offline and adding a manual session on the website keeps
+both. The newer copy's name and rate win. A session stopped on either device
+stays stopped, and only the latest session can still be running.
+
+Sessions have no ids, so a task records the start times of sessions deleted
+from it in `deletedLogs`. The newer copy's deletions stick. The older copy's
+deletions apply only to sessions the newer copy doesn't have, because it may
+have added one back on purpose. When it's unclear, a session is kept rather
+than lost. When the merged result differs from what a device sent, `push`
+returns it in `merged` and the device adopts it.
+
+`push` also checks each record (`recordProblem`): names, colors, rates, dates,
+hours, pay amounts and session times. A record that fails is refused and
+comes back in `rejected` with the server's copy, or null, so a device can't
+get stuck resending it.
+
+A workplace's shift history holds up to 500 sessions
+(`SHIFT_HISTORY_LIMIT` in [time.ts](../packages/core/src/time.ts)), so no
+record grows without end. Clocking in to a full one closes it and starts the
+next.
 
 **Editing on the website.** **My work** always shows your own records.
 Log hours for a day or week, add tips or extra pay, clock in and out, or
@@ -192,7 +222,21 @@ changes, or sync drops it:
    [packages/core/src/sync.ts](../packages/core/src/sync.ts).
 
 `packages/core/tests/sync.test.ts` round-trips a sample through `flatten` and
-`build`, so extend the sample with the new field.
+`build`, so extend the sample with the new field. If the field needs checking
+on the server, add it to `recordProblem` in the same file.
+
+## Tests
+
+`npm test` runs the node:test suites in `packages/core` and `apps/web`, then
+[vitest](../vitest.config.mts) for two more:
+
+- `tests/convex`: the functions in `convex/` against convex-test's in-memory
+  backend, such as push merges, who can pull whose records, households, the
+  shared-costs lock and pay import. A stand-in auth component in
+  `tests/convex/fake-auth` lets a test call as any user with
+  `as(userId)`.
+- `apps/mobile/tests`: the phone's sync engine, with an in-memory
+  AsyncStorage.
 
 ## Deployments
 

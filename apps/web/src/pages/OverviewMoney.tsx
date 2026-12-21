@@ -6,7 +6,7 @@ import { useToday } from '../bank-data';
 import { useBudget } from '../budget-data';
 import { duration, money, monthLong, percent } from '../format';
 import { debtOutlook, retirementOutlook, usePlanModels } from '../plans-data';
-import { Icon, type IconName } from '../ui';
+import { Icon, type IconName, Panel } from '../ui';
 import { useViewer } from '../viewer';
 import { rowSpent, useMonthVsBudget } from './BankBudget';
 import { PaceBar, paceScale } from '../charts';
@@ -66,8 +66,12 @@ export function OverviewMoney() {
 
   const accounts = plans.accounts;
   const owe = (t: string) => t === 'credit' || t === 'loan';
-  const have = accounts.filter((a) => !owe(a.type)).reduce((s, a) => s + Math.max(0, a.balance?.current ?? 0), 0);
-  const owed = accounts.filter((a) => owe(a.type)).reduce((s, a) => s + Math.max(0, a.balance?.current ?? 0), 0);
+  const have = accounts
+    .filter((a) => !owe(a.type))
+    .reduce((s, a) => s + Math.max(0, a.balance?.current ?? 0), 0);
+  const owed = accounts
+    .filter((a) => owe(a.type))
+    .reduce((s, a) => s + Math.max(0, a.balance?.current ?? 0), 0);
   const banked = plans.balances && accounts.length > 0;
   const debt = debtOutlook(plans.models);
   const retire = retirementOutlook(plans.models, today, plans.retireOn);
@@ -161,13 +165,14 @@ export function OverviewMoney() {
       {(watch.length > 0 || (goals && goals.length > 0)) && (
         <div className="split">
           {watch.length > 0 && month && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>This month’s budget</h2>
+            <Panel
+              title="This month’s budget"
+              action={
                 <a className="small" href="#/budget">
                   See every line
                 </a>
-              </div>
+              }
+            >
               <div className="watch-list">
                 {watch.map(({ r, used }) => {
                   const over = used > r.planned + 0.005;
@@ -185,29 +190,40 @@ export function OverviewMoney() {
                           planned={r.planned}
                           pace={month.pace}
                           scale={watchScale}
-                          tone={over ? 'over' : r.planned > 0 && used > r.planned * month.pace + 0.5 ? 'ahead' : 'ok'}
+                          tone={
+                            over
+                              ? 'over'
+                              : r.planned > 0 && used > r.planned * month.pace + 0.5
+                                ? 'ahead'
+                                : 'ok'
+                          }
                         />
                       </span>
                       <span className={'small num watch-left' + (over ? ' bad' : '')}>
-                        {over ? `${money(used - r.planned)} over` : `${money(r.planned - used)} left`}
+                        {over
+                          ? `${money(used - r.planned)} over`
+                          : `${money(r.planned - used)} left`}
                       </span>
                     </div>
                   );
                 })}
               </div>
               {month.extra > 0 && (
-                <p className="muted small">{money(month.extra)} spent on things not in your budget.</p>
+                <p className="muted small">
+                  {money(month.extra)} spent on things not in your budget.
+                </p>
               )}
-            </section>
+            </Panel>
           )}
           {goals && goals.length > 0 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>Savings goals</h2>
+            <Panel
+              title="Savings goals"
+              action={
                 <a className="small" href="#/savings">
                   All goals
                 </a>
-              </div>
+              }
+            >
               <div className="watch-list">
                 {goals.slice(0, 5).map((g) => {
                   const plan = goalPlan(g, today);
@@ -230,7 +246,7 @@ export function OverviewMoney() {
                   );
                 })}
               </div>
-            </section>
+            </Panel>
           )}
         </div>
       )}

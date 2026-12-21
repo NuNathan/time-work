@@ -5,20 +5,11 @@ import { color as c, workplaceColors } from '@/constants/theme';
 import { type Task, type Workplace } from '@timework/core/types';
 import { addWorkplace, updateWorkplace, addTask, isRunning, toggleTimer } from '@/store/storage';
 import { parseHours } from '@timework/core/hours';
+import { parseRate, validRate } from '@timework/core/rate';
 import { employmentOf, employmentTypes } from '@timework/core/employment';
 import { Button, Copy, Dot, Field, Options, Segmented, Sheet, ui } from './ui';
 
 type FormProps = { onClose: () => void; onSaved: () => Promise<void> };
-export function validRate(value: string) {
-  return (
-    !value.trim() ||
-    (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value)))
-  );
-}
-export function parseRate(value: string) {
-  const rate = parseFloat(value);
-  return Number.isFinite(rate) ? rate : null;
-}
 export function WorkplaceForm({
   workplace,
   onClose,

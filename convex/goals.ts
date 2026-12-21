@@ -2,27 +2,28 @@ import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
 import { mutation, query, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
-import { membership, requireUser } from './households';
+import {
+  budgetOf,
+  checkAmount as checkAny,
+  DAY,
+  firstNameOf,
+  membership,
+  ownerFor,
+  requireUser,
+  scope,
+} from './access';
 import { openFor, settingsFor, type AccountInfo, type Balance } from './bankData';
 import { goalPlan } from '../packages/core/src/bank';
 import { sharedDuplicates } from '../packages/core/src/budget';
+import { nextVersion, requireUnlocked } from './budgets';
 
 // Savings goals for a person or a household. A goal's progress comes from the
 // balances of the accounts linked to it, or from an amount entered by hand.
 // People link only their own accounts. Linking one to a household goal shows
 // that account's balance to the household, which the app says when linking.
 
-const scope = v.union(v.literal('me'), v.literal('household'));
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_GOALS = 30;
 const MAX_AMOUNT = 100_000_000;
-
-async function ownerFor(ctx: QueryCtx, userId: Id<'users'>, which: 'me' | 'household') {
-  if (which === 'me') return userId;
-  const member = await membership(ctx, userId);
-  if (!member) throw new ConvexError('Join or create a household first.');
-  return member.householdId;
-}
 
 /** Each linked account's balance, if its owner still shares balances and can be seen. */
 async function linked(ctx: QueryCtx, goal: Doc<'savingsGoals'>, viewer: Id<'users'>) {
@@ -43,12 +44,11 @@ async function linked(ctx: QueryCtx, goal: Doc<'savingsGoals'>, viewer: Id<'user
       settings.balances && account.balance
         ? await openFor<Balance>(account.userId, account.balance)
         : null;
-    const owner = await ctx.db.get('users', account.userId);
     out.push({
       id,
       name: info.name,
       mask: info.mask,
-      owner: (owner?.fullName ?? 'Member').split(/\s+/)[0],
+      owner: await firstNameOf(ctx, account.userId, 'Member'),
       mine: account.userId === viewer,
       balance: balance?.current ?? null,
     });
@@ -99,10 +99,7 @@ export const list = query({
         .query('savingsGoals')
         .withIndex('by_owner', (q) => q.eq('owner', owner))
         .take(MAX_GOALS);
-      const budget = await ctx.db
-        .query('budgets')
-        .withIndex('by_owner', (q) => q.eq('owner', owner))
-        .unique();
+      const budget = await budgetOf(ctx, owner);
       for (const goal of goals) {
         const accounts = await linked(ctx, goal, userId);
         out.push({
@@ -128,11 +125,7 @@ export const list = query({
 /** The budget line a goal adds, so it's updated rather than added twice. */
 const budgetLineId = (goal: Id<'savingsGoals'>) => 'goal-' + goal.slice(-12);
 
-function checkAmount(n: number, what: string) {
-  if (!Number.isFinite(n) || n < 0 || n > MAX_AMOUNT)
-    throw new ConvexError(`Enter a ${what} between $0 and $100,000,000.`);
-  return Math.round(n * 100) / 100;
-}
+const checkAmount = (amount: number, what: string) => checkAny(amount, what, MAX_AMOUNT);
 
 export const save = mutation({
   args: {
@@ -249,12 +242,10 @@ export const addToBudget = mutation({
     if (plan.monthly <= 0)
       throw new ConvexError('Set a target date or a monthly amount for this goal first.');
     const amount = Math.min(10_000_000, Math.ceil(plan.monthly));
-    const budget = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', goal.owner))
-      .unique();
+    const budget = await budgetOf(ctx, goal.owner);
     const id = budgetLineId(goal._id);
     const household = goal.owner !== userId;
+    if (household) await requireUnlocked(ctx, goal.owner as Id<'households'>, userId);
     // A personal goal saved in one account puts its budget line there too.
     const mine = accounts.filter((a) => a.mine);
     const account = !household && mine.length === 1 ? mine[0].id : undefined;
@@ -271,6 +262,7 @@ export const addToBudget = mutation({
         owner: goal.owner,
         income: { source: 'tracked' },
         categories: [line],
+        ...(household ? { version: 1 } : {}),
       });
       return amount;
     }
@@ -278,10 +270,7 @@ export const addToBudget = mutation({
     if (!existing && budget.categories.length >= 40)
       throw new ConvexError('The budget already has 40 categories.');
     if (!household && member) {
-      const shared = await ctx.db
-        .query('budgets')
-        .withIndex('by_owner', (q) => q.eq('owner', member.householdId))
-        .unique();
+      const shared = await budgetOf(ctx, member.householdId);
       if (shared && sharedDuplicates([line], shared.categories).length)
         throw new ConvexError(`${goal.name} is already a household cost. Rename the goal first.`);
     }
@@ -290,7 +279,10 @@ export const addToBudget = mutation({
           c.id === id ? { ...c, name: line.name, amount, account: c.account ?? account } : c,
         )
       : [...budget.categories, line];
-    await ctx.db.patch('budgets', budget._id, { categories });
+    await ctx.db.patch('budgets', budget._id, {
+      categories,
+      ...(household ? { version: nextVersion(budget) } : {}),
+    });
     return amount;
   },
 });

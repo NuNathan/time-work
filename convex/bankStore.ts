@@ -4,14 +4,19 @@ import { internalMutation, internalQuery, type MutationCtx } from './_generated/
 import type { Doc, Id } from './_generated/dataModel';
 import {
   cleanSettings,
+  dayOf,
   openFor,
+  openTransactions,
   settingsFor,
   settingsRow,
   settingsValidator,
-  transactionsBetween,
+  shiftDay,
+  type AccountInfo,
   type PayRuleData,
 } from './bankData';
-import { grossUp, matchesRule } from '../packages/core/src/bank';
+import { grossUp, matchesRule, spendingAccount } from '../packages/core/src/bank';
+import { budgetOf } from './access';
+import { findRecord, writeRecord } from './records';
 import { validExtra } from '../packages/core/src/extra';
 import type { ExtraPay } from '../packages/core/src/types';
 
@@ -215,10 +220,7 @@ async function deleteAccount(ctx: MutationCtx, account: Doc<'bankAccounts'>) {
   }
   await ctx.db.delete('bankAccounts', account._id);
   // Budget lines saving into it no longer name an account.
-  const budget = await ctx.db
-    .query('budgets')
-    .withIndex('by_owner', (q) => q.eq('owner', account.userId))
-    .unique();
+  const budget = await budgetOf(ctx, account.userId);
   if (budget?.categories.some((c) => c.account === account._id))
     await ctx.db.patch('budgets', budget._id, {
       categories: budget.categories.map(({ account: linked, ...c }) =>
@@ -293,6 +295,19 @@ export const saveTransactions = internalMutation({
       const existing = await find(key);
       if (existing) await ctx.db.delete('bankTransactions', existing._id);
     }
+    // Older history than the last pay check covers, like the year a new bank
+    // sends after linking: check every deposit against pay rules again.
+    const settings = await settingsRow(ctx, userId);
+    const oldest = args.upserts.reduce<string | null>(
+      (a, t) => (a === null || t.day < a ? t.day : a),
+      null,
+    );
+    if (
+      settings?.payScanned &&
+      oldest &&
+      oldest < shiftDay(settings.payScanned, -PAY_LOOKBACK_DAYS)
+    )
+      await ctx.db.patch('bankSettings', settings._id, { payScanned: undefined });
     if (args.cursor !== undefined) await ctx.db.patch('plaidItems', item._id, { cursor: args.cursor });
     return null;
   },
@@ -437,16 +452,9 @@ export async function redoEntries(ctx: MutationCtx, userId: Id<'users'>, rule: I
     .withIndex('by_rule', (q) => q.eq('rule', rule))
     .take(2000);
   for (const row of rows) {
-    const entry = await ctx.db
-      .query('extra')
-      .withIndex('by_user_record', (q) => q.eq('userId', userId).eq('id', row.extraId))
-      .unique();
+    const entry = await findRecord(ctx, userId, 'extra', row.extraId);
     if (!entry?.data) continue;
-    await ctx.db.patch('extra', entry._id, {
-      data: null,
-      editedAt: Date.now(),
-      updatedAt: ctx.db.vars.commitTs,
-    } as never);
+    await writeRecord(ctx, userId, 'extra', row.extraId, null, { existing: entry });
     await ctx.db.delete('bankImports', row._id);
   }
 }
@@ -471,22 +479,45 @@ export const redoWorkplace = internalMutation({
       await redoEntries(ctx, userId, r._id);
       redone = true;
     }
-    if (redone) await ctx.scheduler.runAfter(0, internal.bankStore.importPay, { userId });
+    if (redone) {
+      await rescanPay(ctx, userId);
+      await ctx.scheduler.runAfter(0, internal.bankStore.importPay, { userId });
+    }
     return null;
   },
 });
 
-const MAX_IMPORTS = 200;
+// Transactions checked per run of importPay. More continue in scheduled runs.
+const PAY_PAGE = 300;
+// Each check starts this many days before the last one ended, to catch
+// transactions that post late or are dated back.
+export const PAY_LOOKBACK_DAYS = 30;
+
+/** Makes the next pay import check every deposit from each rule's start again. */
+export async function rescanPay(ctx: MutationCtx, userId: Id<'users'>) {
+  const row = await settingsRow(ctx, userId);
+  if (row?.payScanned) await ctx.db.patch('bankSettings', row._id, { payScanned: undefined });
+}
 
 /**
  * Makes pay entries from deposits that match the person's pay rules. Each
  * deposit is imported once: deleting or editing the entry afterwards sticks.
+ * Transactions are read a page at a time, oldest first, from the earliest
+ * rule's start, or from a little before the last check ended.
  */
 export const importPay = internalMutation({
-  args: { userId: v.id('users') },
+  args: {
+    userId: v.id('users'),
+    // Set on the runs that continue a check: where it is and the days it covers.
+    cursor: v.optional(v.string()),
+    from: v.optional(v.string()),
+    to: v.optional(v.string()),
+  },
   returns: v.null(),
-  handler: async (ctx, { userId }) => {
-    if (!(await settingsFor(ctx, userId)).pay) return null;
+  handler: async (ctx, args) => {
+    const { userId } = args;
+    const settings = await settingsRow(ctx, userId);
+    if (!settings || !(await settingsFor(ctx, userId)).pay) return null;
     const rules = await Promise.all(
       (
         await ctx.db
@@ -497,9 +528,30 @@ export const importPay = internalMutation({
     );
     const active = rules.filter((r) => r.kind !== 'track');
     if (!active.length) return null;
-    const from = active.reduce((a, r) => (r.from < a ? r.from : a), active[0].from);
-    const today = new Date().toISOString().slice(0, 10);
-    const txns = await transactionsBetween(ctx, userId, from, today, { spendingOnly: true });
+    const earliest = active.reduce((a, r) => (r.from < a ? r.from : a), active[0].from);
+    const to = args.to ?? dayOf(Date.now());
+    let from = args.from;
+    if (from === undefined) {
+      const resume = settings.payScanned && shiftDay(settings.payScanned, -PAY_LOOKBACK_DAYS);
+      from = resume && resume > earliest ? resume : earliest;
+    }
+    const start = from;
+    const page = await ctx.db
+      .query('bankTransactions')
+      .withIndex('by_user_day', (q) => q.eq('userId', userId).gte('day', start).lte('day', to))
+      .paginate({ cursor: args.cursor ?? null, numItems: PAY_PAGE });
+    // Loans and investments post their own interest and payments, so only
+    // chequing, savings and card transactions can be pay.
+    const spending = new Set<string>();
+    for (const a of await ctx.db
+      .query('bankAccounts')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .take(100))
+      if (spendingAccount((await openFor<AccountInfo>(userId, a.info)).type)) spending.add(a._id);
+    const txns = await openTransactions(
+      userId,
+      page.page.filter((row) => spending.has(row.account)),
+    );
     const user = await ctx.db.get('users', userId);
     const workplaces = new Map<string, Doc<'workplaces'>['data']>();
     const workplace = async (id: string) => {
@@ -512,7 +564,6 @@ export const importPay = internalMutation({
       }
       return workplaces.get(id);
     };
-    let made = 0;
     for (const t of txns) {
       // A deposit counts once, for the first rule that takes it.
       const rule = active.find((r) => matchesRule(t, r));
@@ -550,31 +601,19 @@ export const importPay = internalMutation({
             : ''),
       };
       if (!validExtra({ id: extraId, ...entry })) continue;
-      const existing = await ctx.db
-        .query('extra')
-        .withIndex('by_user_record', (q) => q.eq('userId', userId).eq('id', extraId))
-        .unique();
+      const existing = await findRecord(ctx, userId, 'extra', extraId);
       // An entry removed along with its old rule comes back for the new one.
-      if (existing && existing.data === null)
-        await ctx.db.patch('extra', existing._id, {
-          data: entry,
-          editedAt: Date.now(),
-          updatedAt: ctx.db.vars.commitTs,
-        } as never);
-      else if (!existing)
-        await ctx.db.insert('extra', {
-          userId,
-          id: extraId,
-          editedAt: Date.now(),
-          data: entry,
-          updatedAt: ctx.db.vars.commitTs,
-        } as never);
+      if (!existing?.data) await writeRecord(ctx, userId, 'extra', extraId, entry, { existing });
       await ctx.db.insert('bankImports', { userId, transaction: t.id, rule: rule.id, extraId });
-      if (++made >= MAX_IMPORTS) {
-        await ctx.scheduler.runAfter(0, internal.bankStore.importPay, { userId });
-        break;
-      }
     }
+    if (!page.isDone)
+      await ctx.scheduler.runAfter(0, internal.bankStore.importPay, {
+        userId,
+        cursor: page.continueCursor,
+        from: start,
+        to,
+      });
+    else await ctx.db.patch('bankSettings', settings._id, { payScanned: to });
     return null;
   },
 });

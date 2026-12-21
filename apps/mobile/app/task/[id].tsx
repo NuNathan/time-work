@@ -19,7 +19,7 @@ import {
 import { SessionForm } from '@/components/work/session-form';
 import { timerDisplay } from '@timework/core/shifts';
 import { earned, rateFor, sessionMs } from '@timework/core/time';
-import { parseRate, validRate } from '@/components/work/forms';
+import { parseRate, validRate } from '@timework/core/rate';
 import { color as c, space as s } from '@/constants/theme';
 import { useWork, useClock, useTimerControl } from '@/hooks/use-work';
 import {

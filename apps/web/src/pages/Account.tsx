@@ -8,11 +8,12 @@ import { countExtraPay } from '@timework/core/extra';
 import { exportFiles } from '@timework/core/export';
 import { countHoursEntries } from '@timework/core/hours';
 import { forgetFeeds, usePersonData } from '../data';
-import { Dialog, useSave } from '../dialogs';
+import { ConfirmDialog, Dialog, useSave } from '../dialogs';
 import { diffChanges } from '../records';
-import { Icon, PageHead } from '../ui';
+import { ErrorText, Field, Icon, PageHead, Panel } from '../ui';
 import { TwoFactorPanel } from '../two-factor';
 import { useViewer } from '../viewer';
+import { useSubmit } from '../submit';
 
 export function Account({
   exitLocal,
@@ -30,8 +31,7 @@ export function Account({
         Saved on this browser only. Clearing site data removes this work.
       </PageHead>
       <section className="panel">
-        <label className="field">
-          Province or territory of residence
+        <Field label="Province or territory of residence">
           <select
             value={me.province}
             onChange={(e) => {
@@ -49,7 +49,7 @@ export function Account({
               </option>
             ))}
           </select>
-        </label>
+        </Field>
         {error && (
           <p className="error" role="alert">
             {error}
@@ -81,41 +81,37 @@ function SignedInAccount() {
   const { signOut } = useAuthActions();
   const deleteAccount = useMutation(api.account.deleteAccount);
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useSubmit(
+    () => 'Couldn’t reach the server. Check your connection and try again.',
+  );
 
   async function leave() {
     await signOut();
     forgetFeeds();
   }
-  async function submit(e: FormEvent) {
+  const [confirming, setConfirming] = useState(false);
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (!password || busy) return;
-    if (!confirm('Permanently delete your account and everything in it?')) return;
-    setBusy(true);
-    setError('');
-    try {
+    if (password && !busy) setConfirming(true);
+  }
+  // Errors show on the form, under the password, so the dialog always closes.
+  async function deleteForGood() {
+    await run(async () => {
       const result = await deleteAccount({ password });
       if (!result.deleted) {
         setError(result.error);
         return;
       }
       await leave().catch(() => {});
-    } catch {
-      setError('Couldn’t reach the server. Check your connection and try again.');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <div className="page">
-      <PageHead title="Account">Your profile, sign-in security and the data you keep here.</PageHead>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Profile</h2>
-          <span className="muted small">{me.email}</span>
-        </div>
+      <PageHead title="Account">
+        Your profile, sign-in security and the data you keep here.
+      </PageHead>
+      <Panel title="Profile" note={me.email}>
         <form
           className="profile-form"
           onSubmit={async (e) => {
@@ -128,8 +124,7 @@ function SignedInAccount() {
             }
           }}
         >
-          <label className="field">
-            Full name
+          <Field label="Full name">
             <input
               value={fullName}
               onChange={(e) => {
@@ -139,9 +134,8 @@ function SignedInAccount() {
               required
               maxLength={80}
             />
-          </label>
-          <label className="field">
-            Province or territory of residence
+          </Field>
+          <Field label="Province or territory of residence">
             <select
               value={province}
               onChange={(e) => {
@@ -155,7 +149,7 @@ function SignedInAccount() {
                 </option>
               ))}
             </select>
-          </label>
+          </Field>
           <p className="muted small">
             Used for all years. Choose where you lived on December 31 for the year you’re reviewing.
             Household members see your name and province.
@@ -170,7 +164,7 @@ function SignedInAccount() {
           </div>
           {notice && <p role="status">{notice}</p>}
         </form>
-      </section>
+      </Panel>
       <TwoFactorPanel />
       <DataPanel />
       <form className="panel" onSubmit={submit} style={{ borderColor: '#e9c3cc' }}>
@@ -182,26 +176,31 @@ function SignedInAccount() {
             ` You also leave ${household.name}${household.members.length === 1 ? ', which is deleted with its budget' : ''}.`}{' '}
           This can’t be undone. To keep a copy first, export your data above.
         </p>
-        <label className="field" style={{ maxWidth: 360 }}>
-          Password
+        <Field label="Password" style={{ maxWidth: 360 }}>
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
           />
-        </label>
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
+        </Field>
+        <ErrorText text={error} />
         <div>
           <button className="button danger" disabled={busy || !password}>
             Delete account permanently
           </button>
         </div>
       </form>
+      {confirming && (
+        <ConfirmDialog
+          title="Delete your account?"
+          action="Delete permanently"
+          onConfirm={deleteForGood}
+          onClose={() => setConfirming(false)}
+        >
+          <p>Your account and everything in it are deleted. This can’t be undone.</p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
@@ -218,14 +217,11 @@ const describe = (b: Backup) =>
 /** Export everything as a ZIP of CSV files and a backup, or bring a backup in. */
 function DataPanel() {
   const { loaded, data } = usePersonData();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, setError, run } = useSubmit(() => 'Couldn’t make the ZIP. Try again.');
   const [incoming, setIncoming] = useState<Backup | null>(null);
 
   async function download() {
-    setBusy(true);
-    setError('');
-    try {
+    await run(async () => {
       const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (const [path, contents] of exportFiles(data, Date.now())) zip.file(path, contents);
@@ -235,11 +231,7 @@ function DataPanel() {
       link.download = 'time_logs.zip';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch {
-      setError('Couldn’t make the ZIP. Try again.');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   async function open(file: File | undefined) {
     if (!file) return;
@@ -282,11 +274,7 @@ function DataPanel() {
           />
         </label>
       </div>
-      {error && (
-        <p className="error small" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorText text={error} />
       {incoming && (
         <ImportDialog current={data} incoming={incoming} onClose={() => setIncoming(null)} />
       )}
@@ -349,11 +337,7 @@ function ImportDialog({
                 place. This can’t be undone.
               </p>
             )}
-            {save.error && (
-              <p className="error small" role="alert">
-                {save.error}
-              </p>
-            )}
+            <ErrorText text={save.error} />
             <div className="dialog-actions">
               <button
                 type="button"

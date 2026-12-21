@@ -17,6 +17,7 @@ import {
   setupLink,
   sha256,
 } from '../packages/core/src/two-factor';
+import { requireUser } from './access';
 
 // Only wrong codes use up the allowance, like the password check: 5 at once,
 // then 1 a minute. A 6-digit code with a step of drift either way has 3 in a
@@ -56,14 +57,6 @@ async function settings(ctx: QueryCtx, userId: Id<'users'>) {
 
 export async function hasTwoFactor(ctx: QueryCtx, userId: Id<'users'>) {
   return (await settings(ctx, userId))?.enabled === true;
-}
-
-async function signedIn(ctx: QueryCtx) {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) {
-    throw new ConvexError('Sign in first.');
-  }
-  return userId;
 }
 
 async function rateLimited(ctx: MutationCtx, userId: Id<'users'>): Promise<CodeError | null> {
@@ -221,7 +214,7 @@ export const startSetup = mutation({
   args: {},
   returns: v.object({ secret: v.string(), link: v.string() }),
   handler: async (ctx) => {
-    const userId = await signedIn(ctx);
+    const userId = await requireUser(ctx);
     const row = await settings(ctx, userId);
     if (row?.enabled) {
       throw new ConvexError('Two-step verification is already on.');
@@ -245,7 +238,7 @@ export const confirmSetup = mutation({
   args: { code: v.string() },
   returns: withCodes,
   handler: async (ctx, { code }) => {
-    const userId = await signedIn(ctx);
+    const userId = await requireUser(ctx);
     const row = await settings(ctx, userId);
     if (!row || row.enabled) {
       throw new ConvexError('Start setup again.');
@@ -271,7 +264,7 @@ export const renewRecoveryCodes = mutation({
   args: { code: v.string() },
   returns: withCodes,
   handler: async (ctx, { code }) => {
-    const userId = await signedIn(ctx);
+    const userId = await requireUser(ctx);
     const error = await verifyCode(ctx, userId, code);
     if (error) {
       return { ok: false as const, error };
@@ -285,7 +278,7 @@ export const disable = mutation({
   args: { code: v.string() },
   returns: v.union(v.object({ ok: v.literal(true) }), failed),
   handler: async (ctx, { code }) => {
-    const userId = await signedIn(ctx);
+    const userId = await requireUser(ctx);
     const error = await verifyCode(ctx, userId, code);
     if (error) {
       return { ok: false as const, error };

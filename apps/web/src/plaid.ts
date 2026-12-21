@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { useAction } from 'convex/react';
 import { ConvexError } from 'convex/values';
 import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
 import type { BankSettings } from './bank-data';
+import { useSubmit } from './submit';
 
 // Plaid Link: the window where someone picks their bank and signs in to it.
 // It runs on Plaid's site in a frame, so their bank password never reaches
@@ -42,13 +42,6 @@ function loadLink() {
   return loading;
 }
 
-const message = (e: unknown) =>
-  e instanceof ConvexError
-    ? String(e.data)
-    : e instanceof Error && e.message.startsWith('Couldn’t')
-      ? e.message
-      : 'Couldn’t reach the server. Check your connection and try again.';
-
 /** Waits for the person to finish in Plaid Link. Resolves with the public token, or null if they left. */
 function runLink(token: string) {
   return new Promise<string | null>((resolve, reject) => {
@@ -60,7 +53,8 @@ function runLink(token: string) {
       },
       onExit: (error) => {
         handler.destroy();
-        if (error) reject(new ConvexError(error.display_message ?? 'The bank sign-in didn’t finish.'));
+        if (error)
+          reject(new ConvexError(error.display_message ?? 'The bank sign-in didn’t finish.'));
         else resolve(null);
       },
     });
@@ -76,31 +70,22 @@ export function usePlaidLink() {
   const createLinkToken = useAction(api.plaid.createLinkToken);
   const exchange = useAction(api.plaid.exchangePublicToken);
   const relinked = useAction(api.plaid.relinked);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  async function open(
-    options: { settings: BankSettings } | { item: Id<'plaidItems'> },
-  ) {
-    setBusy(true);
-    setError('');
-    try {
+  const { busy, error, run } = useSubmit();
+  async function open(options: { settings: BankSettings } | { item: Id<'plaidItems'> }) {
+    let connected = false;
+    await run(async () => {
       const [token] = await Promise.all([
         createLinkToken('settings' in options ? {} : { item: options.item }),
         loadLink(),
       ]);
       const publicToken = await runLink(token);
-      if (!publicToken) return false;
+      if (!publicToken) return;
       if ('settings' in options) await exchange({ publicToken, settings: options.settings });
       else await relinked({ item: options.item });
-      return true;
-    } catch (e) {
-      setError(message(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
+      connected = true;
+    });
+    return connected;
   }
 
-  return { open, busy, error, clearError: () => setError('') };
+  return { open, busy, error };
 }

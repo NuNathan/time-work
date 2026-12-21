@@ -1,12 +1,22 @@
 import { useMutation } from 'convex/react';
-import { ConvexError } from 'convex/values';
 import { api } from '@backend/_generated/api';
 import type { SyncTable } from '@backend/schema';
 import type { Backup } from '@timework/core/backup';
 import { canon, flatten, order, type Change } from '@timework/core/sync';
 import { conflict, validHours } from '@timework/core/hours';
 import { validExtra } from '@timework/core/extra';
-import { changeRate, isRunning, localFields, pause, toggle } from '@timework/core/time';
+import {
+  addSession,
+  changeRate,
+  continueHistory,
+  editSession,
+  historyFull,
+  isRunning,
+  localFields,
+  pause,
+  removeSession,
+  toggle,
+} from '@timework/core/time';
 import type { ExtraPay, HoursEntry, Task, TimeLog, Workplace } from '@timework/core/types';
 
 // The website edits records the same way the phone does: it sends changed
@@ -117,11 +127,20 @@ export function taskChange(task: Task, editedAt = Date.now()) {
 const copyTask = (task: Task): Task => ({
   ...task,
   timeLogs: task.timeLogs.map((l) => ({ ...l })),
+  ...(task.deletedLogs ? { deletedLogs: [...task.deletedLogs] } : {}),
 });
 
-/** Starts or stops a timer: clocks in or out of a shift, or resumes or pauses a task. */
+/**
+ * Starts or stops a timer: clocks in or out of a shift, or resumes or pauses a
+ * task. Clocking in to a full shift history closes it and starts the next one.
+ */
 export function toggleChange(task: Task, now = Date.now()) {
   const next = copyTask(task);
+  if (!isRunning(next) && next.endedAt === null && historyFull(next)) {
+    const fresh = continueHistory(next, newId(), now);
+    toggle(fresh, now);
+    return [...taskChange(next, now), ...taskChange(fresh, now)];
+  }
   toggle(next, now);
   return taskChange(next, now);
 }
@@ -144,9 +163,13 @@ export function clockInChanges(
       ? tasks.find((t) => t.workplaceId === w.id && t.kind === 'shift' && t.endedAt === null)
       : undefined;
   if (shift && isRunning(shift)) throw new Error(`You’re already clocked in at ${w.name}.`);
-  const task: Task = shift
-    ? copyTask(shift)
-    : {
+  // A full shift history is closed, and the next one continues it.
+  const closed = shift && historyFull(shift) ? copyTask(shift) : undefined;
+  const task: Task = closed
+    ? continueHistory(closed, newId(), now)
+    : shift
+      ? copyTask(shift)
+      : {
         kind,
         id: newId(),
         workplaceId: w.id,
@@ -157,7 +180,10 @@ export function clockInChanges(
         timeLogs: [],
       };
   toggle(task, now);
-  return { task, changes: taskChange(task, now) };
+  return {
+    task,
+    changes: [...(closed ? taskChange(closed, now) : []), ...taskChange(task, now)],
+  };
 }
 
 export function rateChangeFor(task: Task, rate: number | null) {
@@ -202,17 +228,24 @@ export const overlaps = (task: Task, session: TimeLog, index?: number) =>
       (log.stoppedAt ?? Infinity) > session.startedAt,
   );
 
+/** Adds or changes a session. A new one for a full shift history goes into the next history. */
 export function sessionChange(task: Task, session: TimeLog, index?: number) {
+  const now = Date.now();
   const next = copyTask(task);
-  if (index === undefined) next.timeLogs.push({ ...session, manual: true });
-  else next.timeLogs[index] = { ...next.timeLogs[index], ...session };
+  if (index === undefined && historyFull(next) && !isRunning(next)) {
+    const fresh = continueHistory(next, newId(), now);
+    addSession(fresh, session);
+    return [...taskChange(next, now), ...taskChange(fresh, now)];
+  }
+  if (index === undefined) addSession(next, session);
+  else editSession(next, index, session);
   next.timeLogs.sort((a, b) => a.startedAt - b.startedAt);
-  return taskChange(next);
+  return taskChange(next, now);
 }
 
 export function deleteSessionChange(task: Task, index: number) {
   const next = copyTask(task);
-  next.timeLogs.splice(index, 1);
+  removeSession(next, index);
   return taskChange(next);
 }
 
@@ -235,14 +268,10 @@ export function diffChanges(before: Backup, after: Backup) {
   return [...changed(puts, now), ...removed(gone, now)];
 }
 
-export const reason = (e: unknown) =>
-  e instanceof ConvexError
-    ? String(e.data)
-    : e instanceof Error && e.message.startsWith('Changed')
-      ? e.message
-      : 'Couldn’t reach the server. Check your connection and try again.';
-
-/** Sends changes in batches the server accepts. */
+/**
+ * Sends changes in batches the server accepts. Shift histories merged with
+ * another device's copy need nothing more: the feed shows the result.
+ */
 export function usePush() {
   const push = useMutation(api.sync.push);
   return async (changes: Change[]) => {

@@ -1,9 +1,19 @@
 import { ConvexError, v, type Infer } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
-import { mutation, query, type QueryCtx } from './_generated/server';
+import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { budgetCategory, budgetIncome } from './schema';
-import { membership, requireUser } from './households';
+import {
+  budgetOf,
+  checkAmount as checkAny,
+  firstNameOf,
+  memberIds,
+  membership,
+  ownerFor,
+  requireMembership,
+  requireUser,
+  scope,
+} from './access';
 import { sharedDuplicates } from '../packages/core/src/budget';
 
 // A personal budget belongs to the signed-in person. A household budget lists
@@ -16,32 +26,10 @@ const MAX_NAME = 40;
 const MAX_NOTE = 80;
 const MAX_AMOUNT = 10_000_000;
 
-const scope = v.union(v.literal('me'), v.literal('household'));
-type Scope = 'me' | 'household';
-
-async function ownerFor(ctx: QueryCtx, userId: Id<'users'>, which: Scope) {
-  if (which === 'me') return userId;
-  const member = await membership(ctx, userId);
-  if (!member) throw new ConvexError('Join or create a household first.');
-  return member.householdId;
-}
-
-function checkAmount(amount: number, what: string) {
-  if (!Number.isFinite(amount) || amount < 0 || amount > MAX_AMOUNT)
-    throw new ConvexError(`Enter a ${what} between $0 and $10,000,000.`);
-  return Math.round(amount * 100) / 100;
-}
+const checkAmount = (amount: number, what: string) => checkAny(amount, what, MAX_AMOUNT);
 
 const budgetValidator = v.object({ income: budgetIncome, categories: v.array(budgetCategory) });
 type Category = Infer<typeof budgetCategory>;
-
-async function memberIds(ctx: QueryCtx, householdId: Id<'households'>) {
-  const rows = await ctx.db
-    .query('members')
-    .withIndex('by_household', (q) => q.eq('householdId', householdId))
-    .take(12);
-  return new Set<string>(rows.map((r) => r.userId));
-}
 
 /** Checks a household item's split. Custom percents are whole and add up to 100. */
 function checkSplit(split: Category['split'], members: Set<string>): Category['split'] {
@@ -60,29 +48,147 @@ function checkSplit(split: Category['split'], members: Set<string>): Category['s
   return split;
 }
 
-/** The budget for this person or their household, or null if none is saved. */
+// One person at a time edits a household's shared costs. Opening an edit
+// takes the lock for LOCK_MS, and the editor's page renews it while the edit
+// is open, so a closed tab frees it within two minutes. Saving releases it.
+export const LOCK_MS = 2 * 60_000;
+
+/** The lock someone other than `userId` holds on the household's shared costs, if any. */
+async function heldByOther(ctx: QueryCtx, householdId: Id<'households'>, userId: Id<'users'>) {
+  const lock = await ctx.db
+    .query('budgetLocks')
+    .withIndex('by_household', (q) => q.eq('householdId', householdId))
+    .unique();
+  if (!lock || lock.userId === userId || lock.until <= Date.now()) return null;
+  // Someone who left the household no longer holds it.
+  if ((await membership(ctx, lock.userId))?.householdId !== householdId) return null;
+  return lock;
+}
+
+/**
+ * Refuses a change to the household's shared costs while another member is
+ * editing them. Every function that changes a household budget calls this.
+ */
+export async function requireUnlocked(
+  ctx: QueryCtx,
+  householdId: Id<'households'>,
+  userId: Id<'users'>,
+) {
+  const lock = await heldByOther(ctx, householdId, userId);
+  if (!lock) return;
+  const name = await firstNameOf(ctx, lock.userId);
+  throw new ConvexError(
+    `${name} is editing the shared costs. You can change them once they save or close their edits.`,
+  );
+}
+
+/** Counts a change to a household budget. See `version` in the schema. */
+export const nextVersion = (budget: { version?: number } | null) => (budget?.version ?? 0) + 1;
+
+async function releaseLock(ctx: MutationCtx, householdId: Id<'households'>, userId: Id<'users'>) {
+  const lock = await ctx.db
+    .query('budgetLocks')
+    .withIndex('by_household', (q) => q.eq('householdId', householdId))
+    .unique();
+  if (lock?.userId === userId) await ctx.db.delete('budgetLocks', lock._id);
+}
+
+/** Who is editing the household's shared costs, and until when, or null. */
+export const editor = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({ userId: v.id('users'), name: v.string(), mine: v.boolean(), until: v.number() }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const member = await membership(ctx, userId);
+    if (!member) return null;
+    const lock = await ctx.db
+      .query('budgetLocks')
+      .withIndex('by_household', (q) => q.eq('householdId', member.householdId))
+      .unique();
+    if (!lock) return null;
+    return {
+      userId: lock.userId,
+      name: await firstNameOf(ctx, lock.userId),
+      mine: lock.userId === userId,
+      until: lock.until,
+    };
+  },
+});
+
+/**
+ * Takes or renews the lock on the household's shared costs. Returns false
+ * with the editor's first name while someone else holds it.
+ */
+export const startEditing = mutation({
+  args: {},
+  returns: v.union(
+    v.object({ ok: v.literal(true), until: v.number() }),
+    v.object({ ok: v.literal(false), name: v.string() }),
+  ),
+  handler: async (ctx) => {
+    const userId = await requireUser(ctx);
+    const member = await requireMembership(ctx, userId);
+    const other = await heldByOther(ctx, member.householdId, userId);
+    if (other) return { ok: false as const, name: await firstNameOf(ctx, other.userId) };
+    const until = Date.now() + LOCK_MS;
+    const lock = await ctx.db
+      .query('budgetLocks')
+      .withIndex('by_household', (q) => q.eq('householdId', member.householdId))
+      .unique();
+    if (lock) await ctx.db.patch('budgetLocks', lock._id, { userId, until });
+    else await ctx.db.insert('budgetLocks', { householdId: member.householdId, userId, until });
+    return { ok: true as const, until };
+  },
+});
+
+/** Gives up the lock, when the editor discards their edits or leaves the page. */
+export const stopEditing = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return null;
+    const member = await membership(ctx, userId);
+    if (member) await releaseLock(ctx, member.householdId, userId);
+    return null;
+  },
+});
+
 export const get = query({
   args: { scope },
-  returns: v.union(v.null(), budgetValidator),
+  returns: v.union(
+    v.null(),
+    v.object({ ...budgetValidator.fields, version: v.number() }),
+  ),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
     if (args.scope === 'household' && !(await membership(ctx, userId))) return null;
     const owner = await ownerFor(ctx, userId, args.scope);
-    const budget = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', owner))
-      .unique();
-    return budget && { income: budget.income, categories: budget.categories };
+    const budget = await budgetOf(ctx, owner);
+    return (
+      budget && {
+        income: budget.income,
+        categories: budget.categories,
+        version: budget.version ?? 0,
+      }
+    );
   },
 });
 
 export const save = mutation({
-  args: { scope, budget: budgetValidator },
+  // `version` is the household budget's version when the edit began.
+  args: { scope, budget: budgetValidator, version: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
     const owner = await ownerFor(ctx, userId, args.scope);
+    if (args.scope === 'household')
+      await requireUnlocked(ctx, owner as Id<'households'>, userId);
     const { income } = args.budget;
     if (args.budget.categories.length > MAX_CATEGORIES)
       throw new ConvexError(`Use at most ${MAX_CATEGORIES} categories.`);
@@ -129,10 +235,7 @@ export const save = mutation({
       const member = await membership(ctx, userId);
       const shared =
         member &&
-        (await ctx.db
-          .query('budgets')
-          .withIndex('by_owner', (q) => q.eq('owner', member.householdId))
-          .unique());
+        (await budgetOf(ctx, member.householdId));
       const repeat = shared && sharedDuplicates(categories, shared.categories)[0];
       if (repeat)
         throw new ConvexError(
@@ -150,12 +253,20 @@ export const save = mutation({
               taxes: checkAmount(income.taxes, 'monthly tax amount'),
             }
           : income;
-    const existing = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', owner))
-      .unique();
-    if (existing) await ctx.db.patch('budgets', existing._id, { income: clean, categories });
-    else await ctx.db.insert('budgets', { owner, income: clean, categories });
+    const existing = await budgetOf(ctx, owner);
+    if (
+      args.scope === 'household' &&
+      args.version !== undefined &&
+      args.version !== (existing?.version ?? 0)
+    )
+      throw new ConvexError(
+        'The shared costs changed after you started editing. Discard your edits to see the latest, then make them again.',
+      );
+    const version = args.scope === 'household' ? { version: nextVersion(existing) } : {};
+    if (existing)
+      await ctx.db.patch('budgets', existing._id, { income: clean, categories, ...version });
+    else await ctx.db.insert('budgets', { owner, income: clean, categories, ...version });
+    if (args.scope === 'household') await releaseLock(ctx, owner as Id<'households'>, userId);
     return null;
   },
 });
@@ -182,16 +293,13 @@ export const moveToHousehold = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const member = await membership(ctx, userId);
-    if (!member) throw new ConvexError('Join or create a household first.');
+    const member = await requireMembership(ctx, userId);
+    await requireUnlocked(ctx, member.householdId, userId);
     if (!args.lines.length || args.lines.length > MAX_CATEGORIES)
       throw new ConvexError('Choose what to move.');
     const group = args.group?.trim();
     if (group !== undefined && group.length > MAX_NAME) throw new ConvexError('Invalid group.');
-    const shared = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', member.householdId))
-      .unique();
+    const shared = await budgetOf(ctx, member.householdId);
     const list = [...(shared?.categories ?? [])];
     if (list.length + args.lines.length > MAX_CATEGORIES)
       throw new ConvexError(
@@ -219,18 +327,17 @@ export const moveToHousehold = mutation({
         ...(group ? { group } : {}),
       });
     }
-    if (shared) await ctx.db.patch('budgets', shared._id, { categories: list });
+    if (shared)
+      await ctx.db.patch('budgets', shared._id, { categories: list, version: nextVersion(shared) });
     else
       await ctx.db.insert('budgets', {
         owner: member.householdId,
         income: { source: 'tracked' },
         categories: list,
+        version: 1,
       });
     const moved = new Set(args.lines.map((c) => c.id));
-    const mine = await ctx.db
-      .query('budgets')
-      .withIndex('by_owner', (q) => q.eq('owner', userId))
-      .unique();
+    const mine = await budgetOf(ctx, userId);
     if (mine?.categories.some((c) => moved.has(c.id)))
       await ctx.db.patch('budgets', mine._id, {
         categories: mine.categories.filter((c) => !moved.has(c.id)),
@@ -266,10 +373,7 @@ export const memberIncomes = query({
     const ids = [...(await memberIds(ctx, member.householdId))] as Id<'users'>[];
     return Promise.all(
       ids.map(async (id) => {
-        const budget = await ctx.db
-          .query('budgets')
-          .withIndex('by_owner', (q) => q.eq('owner', id))
-          .unique();
+        const budget = await budgetOf(ctx, id);
         return { userId: id, income: budget?.income ?? null };
       }),
     );

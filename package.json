@@ -9,8 +9,8 @@
     "mobile": "npm run start -w @timework/mobile",
     "web": "npm run dev -w @timework/web",
     "convex": "convex dev",
-    "test": "npm run test --workspaces --if-present",
-    "typecheck": "tsc --noEmit -p convex && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && vitest run",
+    "typecheck": "tsc --noEmit -p convex && tsc --noEmit -p tests && npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "build:web": "npm run build -w @timework/web"
   },
@@ -21,7 +21,10 @@
     "convex": "^1.52.0"
   },
   "devDependencies": {
-    "typescript": "~6.0.3"
+    "@edge-runtime/vm": "^5.0.0",
+    "convex-test": "^0.0.76",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": "22.x"

@@ -2,16 +2,17 @@ import { regions } from '@timework/core/profile';
 import { useState } from 'react';
 import { inRange } from '@timework/core/ledger';
 import { estimateTaxes } from '@timework/core/taxes';
-import { ScopeSelect } from '../App';
+import { ScopeSelect } from '../scope-select';
 import { useLedgers, type PersonLines } from '../data';
 import { money, percent } from '../format';
 import { SegmentedBar } from '../charts';
-import { Empty, PageHead, Select, Stat, Tabs } from '../ui';
+import { Empty, Field, PageHead, Panel, Select, Stat, Tabs } from '../ui';
 import { scoped, useViewer } from '../viewer';
-import { taxOn, taxYears, yearElapsed } from '../analysis';
+import { taxOn, yearElapsed } from '../analysis';
+import { firstTaxYear } from '@timework/core/taxes';
 import { HouseholdFiling } from '../household-tax';
 
-type Estimate = NonNullable<ReturnType<typeof estimateTaxes>>;
+type Estimate = Omit<NonNullable<ReturnType<typeof estimateTaxes>>, 'borrowed'>;
 
 const yearLines = (p: PersonLines, year: number) =>
   inRange(p.lines, `${year}-01-01`, `${year}-12-31`);
@@ -87,7 +88,11 @@ export function Taxes() {
   const people = scoped(viewer);
   const { loaded, people: ledgers } = useLedgers(people, viewer.now);
   const thisYear = new Date(viewer.now).getFullYear();
-  const years = taxYears.filter((y) => y <= thisYear).reverse();
+  // Every year from the first with tax tables. Newer years use the last known rates.
+  const years = Array.from(
+    { length: Math.max(1, thisYear - firstTaxYear + 1) },
+    (_, i) => thisYear - i,
+  );
   const [year, setYear] = useState<number | null>(years[0] ?? thisYear);
   const each = ledgers.map((p) => ({
     p,
@@ -120,6 +125,9 @@ export function Taxes() {
     },
   );
   totals.effectiveRate = gross ? totals.totalTax / gross : 0;
+  const borrowed = new Map(
+    each.flatMap((e) => e.tax?.borrowed ?? []).map((b) => [b.year, b.rates]),
+  );
   const direct = each.reduce((a, e) => a + e.direct, 0);
   const self = each.reduce((a, e) => a + e.self, 0);
   const noEi = each.reduce((a, e) => a + e.noEi, 0);
@@ -170,8 +178,8 @@ export function Taxes() {
         <>
           <Stat label="Income" value={money(gross)} />
           <p className="note-box">
-            This period includes income outside the supported tax years ({taxYears.join(', ')}).
-            Savings are based on income before tax.
+            Tax can’t be estimated for this province or territory. Savings are based on income
+            before tax.
           </p>
           <Savings gross={gross} net={null} />
         </>
@@ -187,6 +195,16 @@ export function Taxes() {
             <Stat label="Take-home" value={money(totals.netIncome)} />
             <Stat label="Effective rate" value={percent(totals.effectiveRate)} />
           </div>
+          {borrowed.size > 0 && (
+            <p className="note-box">
+              {[...borrowed]
+                .sort((a, b) => a[0] - b[0])
+                .map(([y, rates]) => `${y} is estimated with ${rates} rates`)
+                .join('; ')}
+              . Timework doesn’t have tax tables for{' '}
+              {borrowed.size > 1 ? 'those years' : 'that year'} yet.
+            </p>
+          )}
           {each.some((e) => e.takeHome > 0) && (
             <p className="note-box">
               {money(each.reduce((a, e) => a + e.takeHome, 0))} of this income is take-home pay from
@@ -195,10 +213,7 @@ export function Taxes() {
             </p>
           )}
 
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Where each dollar goes</h2>
-            </div>
+          <Panel title="Where each dollar goes">
             <Breakdown
               gross={gross}
               tax={totals}
@@ -207,16 +222,12 @@ export function Taxes() {
                 qpp: each.some((e) => e.gross && e.p.person.province === 'QC'),
               }}
             />
-          </section>
+          </Panel>
 
           <Savings gross={gross} net={totals.netIncome} />
 
           {each.length > 1 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>By person</h2>
-                <span className="muted small">Each person is taxed on their own income.</span>
-              </div>
+            <Panel title="By person" note="Each person is taxed on their own income.">
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -252,17 +263,18 @@ export function Taxes() {
                   </tfoot>
                 </table>
               </div>
-            </section>
+            </Panel>
           )}
 
           {projected && projected.income > 0 && (
-            <section className="panel">
-              <div className="panel-head">
-                <h2>If you keep this pace</h2>
-                <span className="muted small">
+            <Panel
+              title="If you keep this pace"
+              note={
+                <>
                   {percent(elapsed, 0)} of {year} has passed
-                </span>
-              </div>
+                </>
+              }
+            >
               <div className="stats">
                 <Stat label={`Income for ${year}`} value={money(projected.income)} />
                 <Stat label="Tax and deductions" value={money(projected.tax)} />
@@ -276,7 +288,7 @@ export function Taxes() {
                 This projection assumes the same pace for the rest of the year. It excludes tax
                 already withheld and payments you’ve made.
               </p>
-            </section>
+            </Panel>
           )}
           {self > 0 && (
             <p className="note-box">
@@ -317,14 +329,9 @@ function Savings({ gross, net }: { gross: number; net: number | null }) {
   const valid = /^\d{1,3}(\.\d{0,2})?$/.test(text.trim()) && share <= 100;
   const from = base === 'gross' || net === null ? gross : net;
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>Savings</h2>
-        <span className="muted small">How much to put away from this period’s pay.</span>
-      </div>
+    <Panel title="Savings" note="How much to put away from this period’s pay.">
       <div className="row savings">
-        <label className="field">
-          Save (%)
+        <Field label="Save (%)">
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -332,7 +339,7 @@ function Savings({ gross, net }: { gross: number; net: number | null }) {
             aria-invalid={!valid}
             style={{ width: 110 }}
           />
-        </label>
+        </Field>
         {net !== null && (
           <div className="field">
             <span>Of</span>
@@ -354,6 +361,6 @@ function Savings({ gross, net }: { gross: number; net: number | null }) {
         />
       </div>
       {!valid && <p className="error small">Enter a percentage from 0 to 100.</p>}
-    </section>
+    </Panel>
   );
 }

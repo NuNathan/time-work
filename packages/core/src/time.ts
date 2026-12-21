@@ -105,3 +105,69 @@ export function closeStrandedSessions(task: Task) {
     boundary = log.startedAt;
   }
 }
+
+// Sessions have no ids, so each is known by its start time. Deleting one, or
+// moving its start, records the old start so another device's copy can't
+// bring it back when the two are merged (see mergeTask in sync.ts).
+const MAX_DELETED = 500;
+function markDeleted(task: Task, startedAt: number) {
+  const list = (task.deletedLogs ?? []).filter((s) => s !== startedAt);
+  list.push(startedAt);
+  task.deletedLogs = list.slice(-MAX_DELETED);
+}
+function unmarkDeleted(task: Task, startedAt: number) {
+  if (!task.deletedLogs?.includes(startedAt)) return;
+  const list = task.deletedLogs.filter((s) => s !== startedAt);
+  if (list.length) task.deletedLogs = list;
+  else delete task.deletedLogs;
+}
+
+/** Adds a session entered by hand. */
+export function addSession(task: Task, session: TimeLog) {
+  unmarkDeleted(task, session.startedAt);
+  task.timeLogs.push({ ...session, manual: true });
+}
+
+/** Changes a session. Moving its start counts as deleting the old one. */
+export function editSession(task: Task, index: number, session: TimeLog) {
+  const old = task.timeLogs[index];
+  const next = { ...old, ...session };
+  if (old.startedAt !== next.startedAt) markDeleted(task, old.startedAt);
+  unmarkDeleted(task, next.startedAt);
+  task.timeLogs[index] = next;
+}
+
+export function removeSession(task: Task, index: number) {
+  const [log] = task.timeLogs.splice(index, 1);
+  if (log) markDeleted(task, log.startedAt);
+}
+
+/**
+ * Sessions in one shift history. A workplace's history is closed when it
+ * reaches this many and a new one starts, so no record grows without end.
+ * Closed histories keep every shift and still count toward pay.
+ */
+export const SHIFT_HISTORY_LIMIT = 500;
+
+/** True when a new shift must go into a fresh history instead of this one. */
+export const historyFull = (task: Task) =>
+  task.kind === 'shift' && task.timeLogs.length >= SHIFT_HISTORY_LIMIT;
+
+/**
+ * Closes a full shift history and returns the one that continues it, with the
+ * same name and rate. A running shift is clocked out first.
+ */
+export function continueHistory(task: Task, id: string, now: number): Task {
+  pause(task, now);
+  task.endedAt = now;
+  return {
+    kind: 'shift',
+    id,
+    workplaceId: task.workplaceId,
+    name: task.name,
+    hourlyRate: task.hourlyRate,
+    createdAt: now,
+    endedAt: null,
+    timeLogs: [],
+  };
+}

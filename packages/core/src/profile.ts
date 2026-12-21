@@ -27,3 +27,19 @@ export function profileProblem(email: string, fullName: string, province: string
   if (!Object.hasOwn(regions, province)) return 'Choose your province or territory.';
   return null;
 }
+
+/**
+ * Whether this email may create an account. `allowed` lists addresses, and
+ * whole domains written as "@example.com", separated by commas or spaces,
+ * in any case. A blank list lets anyone sign up.
+ */
+export function mayRegister(email: string, allowed = '') {
+  const entries = allowed.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (entries.length === 0) return true;
+  const address = email.trim().toLowerCase();
+  const domain = address.slice(address.lastIndexOf('@'));
+  return entries.includes(address) || entries.includes(domain);
+}
+
+/** The first word of a full name, for short labels. */
+export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;

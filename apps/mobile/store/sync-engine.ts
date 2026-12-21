@@ -30,7 +30,7 @@ export type SyncStatus = {
   error?: string;
 };
 
-type Push = (changes: Change[]) => Promise<{ rejected: Change[] }>;
+type Push = (changes: Change[]) => Promise<{ rejected: Change[]; merged?: Change[] }>;
 type Outbox = { owner: string; changes: Change[] };
 
 export async function readOutbox(): Promise<Outbox | null> {
@@ -134,7 +134,8 @@ export function startSync(owner: string, push: Push): Cursor {
 }
 
 // Sends the outbox saved by an earlier launch. Records the server rejects
-// already have a newer edit there, which the download brings in.
+// already have a newer edit there, and shift histories it merged hold both
+// copies' sessions. The download that follows brings either in.
 async function flush(s: Session) {
   while (current(s.id)) {
     const box = await readOutbox();
@@ -230,26 +231,26 @@ async function pushOnce() {
     }
     setStatus({ phase: 'syncing' });
     const batch = changes.slice(0, MAX_PUSH);
-    let rejected: Change[];
+    let reply: Awaited<ReturnType<Push>>;
     try {
-      ({ rejected } = await s.push(batch));
+      reply = await s.push(batch);
     } catch (e) {
       setStatus({ phase: 'error', error: e instanceof Error ? e.message : String(e) });
       schedule(RETRY_MS);
       return;
     }
     if (!current(s.id)) return;
-    const kept = new Set(rejected.map(keyOf));
     await withData(async (data) => {
       if (!current(s.id)) return { result: null };
-      const sent = acknowledge(
-        s.state,
-        batch.filter((c) => !kept.has(keyOf(c))),
-      );
-      // The server kept a newer edit of these records. Adopt it.
-      const merged = applyRemote(data, sent, rejected, Date.now(), true);
-      s.state = merged.state;
-      return { next: merged.changed ? merged.local : undefined, result: null };
+      // The server holds what was sent, except records it kept a newer edit
+      // of and shift histories it merged with another device's copy. Those
+      // come back and are adopted, unless they were edited again meanwhile:
+      // then the new edit is sent next, and timers merge once more.
+      const sent = acknowledge(s.state, batch);
+      const back = [...reply.rejected, ...(reply.merged ?? [])];
+      const result = applyRemote(data, sent, back, Date.now());
+      s.state = result.state;
+      return { next: result.changed ? result.local : undefined, result: null };
     });
   }
 }

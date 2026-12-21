@@ -65,8 +65,10 @@ The Canada employment amount applies only to employment income.
 Clocking in is optional. Tap **Clock in**. Choose **Shift** to clock in and
 out at a workplace, or **Task** for a named assignment. The clock starts as
 soon as you tap the sheet's button. Each workplace keeps one shift history,
-so clocking in again adds the next shift to it. You can use both, along
-with logged hours, at one workplace.
+so clocking in again adds the next shift to it. A history holds up to 500
+shifts. The next clock-in, or a shift added by hand, then closes it and starts
+a new one with the same rate. Closed histories keep every shift and still count
+toward pay. You can use both, along with logged hours, at one workplace.
 
 **Clock in** starts a new shift at zero. **Clock out** saves it and leaves
 the workplace ready for the next shift. For an unpaid break, clock out, then
@@ -138,8 +140,10 @@ Use the results for planning. They assume a single filer with only the
 recorded income and full-year pension eligibility. They omit family benefits,
 other income, additional deductions and credits, some provincial premiums and
 territorial payroll taxes, and actual withholding. A tax return or pay stub
-can differ. If any paid work falls outside 2025 and 2026, gross earnings
-remain available and the estimate for that selection is omitted.
+can differ. A year without its own tables uses the closest year's: 2027
+onward uses 2026 rates, and work before 2025 uses 2025 rates. The Taxes page
+and the phone's Analysis say when that happens. Add a year's tables to
+`tax-brackets.json` when the CRA publishes them.
 
 [Annual tables](../packages/core/src/tax-brackets.json) use the CRA's
 [2025 rates](https://www.canada.ca/en/revenue-agency/services/tax/individuals/tax-rates-brackets/last-year.html)

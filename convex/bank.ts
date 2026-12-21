@@ -3,11 +3,10 @@ import { getAuthUserId } from '@convex-dev/auth/server';
 import { internal } from './_generated/api';
 import { env, mutation, query, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
-import { membership } from './households';
+import { DAY, firstNameOf, membership, listMembers, requireUser } from './access';
 import {
   openFor,
   payRuleData,
-  requireSignedIn,
   sealFor,
   settingsFor,
   settingsRow,
@@ -19,7 +18,8 @@ import {
   type Institution,
   type PayRuleData,
 } from './bankData';
-import { deleteImports, redoEntries, saveSettings } from './bankStore';
+import { findRecord, writeRecord } from './records';
+import { deleteImports, redoEntries, rescanPay, saveSettings } from './bankStore';
 import {
   detectRecurring,
   isPersonTransfer,
@@ -33,7 +33,6 @@ import {
 // for the signed-in person's own banks, except householdTransfers, which
 // shares only matched transfers between members who all turned that on.
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const overview = query({
   args: {},
@@ -179,7 +178,7 @@ export const updateSettings = mutation({
   args: { settings: settingsValidator },
   returns: settingsValidator,
   handler: async (ctx, args) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     const before = await settingsFor(ctx, userId);
     const after = await saveSettings(ctx, userId, args.settings);
     // Fetch what was just turned on.
@@ -189,8 +188,10 @@ export const updateSettings = mutation({
         .withIndex('by_user', (q) => q.eq('userId', userId))
         .take(20))
         await ctx.scheduler.runAfter(0, internal.plaid.syncItem, { item: item._id, attempt: 0 });
-    if (after.pay && !before.pay)
+    if (after.pay && !before.pay) {
+      await rescanPay(ctx, userId);
       await ctx.scheduler.runAfter(0, internal.bankStore.importPay, { userId });
+    }
     return after;
   },
 });
@@ -200,7 +201,7 @@ export const dismiss = mutation({
   args: { key: v.string(), hidden: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     if (args.key.length > 120) throw new ConvexError('Invalid suggestion.');
     const row = await settingsRow(ctx, userId);
     if (!row) return null;
@@ -249,7 +250,7 @@ export const savePayRule = mutation({
   args: { id: v.optional(v.id('payRules')), rule: payRuleData },
   returns: v.id('payRules'),
   handler: async (ctx, args) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     const { rule } = args;
     if (!DAY.test(rule.from)) throw new ConvexError('Choose a start date.');
     if (!rule.name.trim() || rule.name.length > 80) throw new ConvexError('Invalid deposit name.');
@@ -284,6 +285,8 @@ export const savePayRule = mutation({
       if (count >= 50) throw new ConvexError('Use at most 50 pay rules.');
       id = await ctx.db.insert('payRules', { userId, data });
     }
+    // A new or changed rule may match deposits from long ago.
+    await rescanPay(ctx, userId);
     await ctx.scheduler.runAfter(0, internal.bankStore.importPay, { userId });
     return id;
   },
@@ -306,21 +309,13 @@ export const removePayRule = mutation({
   args: { id: v.id('payRules'), removeEntries: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await requireSignedIn(ctx);
+    const userId = await requireUser(ctx);
     const rule = await ctx.db.get('payRules', args.id);
     if (rule?.userId !== userId) return null;
     if (args.removeEntries) {
       for (const row of await deleteImports(ctx, rule._id)) {
-        const entry = await ctx.db
-          .query('extra')
-          .withIndex('by_user_record', (q) => q.eq('userId', userId).eq('id', row.extraId))
-          .unique();
-        if (entry?.data)
-          await ctx.db.patch('extra', entry._id, {
-            data: null,
-            editedAt: Date.now(),
-            updatedAt: ctx.db.vars.commitTs,
-          } as never);
+        const entry = await findRecord(ctx, userId, 'extra', row.extraId);
+        if (entry?.data) await writeRecord(ctx, userId, 'extra', row.extraId, null, { existing: entry });
       }
     }
     await ctx.db.delete('payRules', rule._id);
@@ -372,10 +367,7 @@ export const householdTransfers = query({
       throw new ConvexError('Ask for at most four months at a time.');
     const member = await membership(ctx, userId);
     if (!member) return null;
-    const rows = await ctx.db
-      .query('members')
-      .withIndex('by_household', (q) => q.eq('householdId', member.householdId))
-      .take(12);
+    const rows = await listMembers(ctx, member.householdId);
     const members = await Promise.all(
       rows.map(async (r) => {
         const s = await settingsFor(ctx, r.userId);
@@ -388,12 +380,11 @@ export const householdTransfers = query({
     const byMember = new Map<Id<'users'>, BankTxn[]>();
     const candidates: MemberTxn[] = [];
     for (const m of members.filter((m) => m.sharing)) {
-      const user = await ctx.db.get('users', m.userId);
       const txns = await transactionsBetween(ctx, m.userId, shiftDay(from, -5), shiftDay(to, 5), {
         spendingOnly: true,
       });
       byMember.set(m.userId, txns);
-      const firstName = (user?.fullName ?? '').trim().split(/\s+/)[0] ?? '';
+      const firstName = await firstNameOf(ctx, m.userId, '');
       for (const txn of txns)
         if (isPersonTransfer(txn)) candidates.push({ userId: m.userId, firstName, txn });
     }

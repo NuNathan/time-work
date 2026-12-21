@@ -12,7 +12,7 @@ import {
 } from '@timework/core/time';
 import type { Task } from '@timework/core/types';
 import { Button, Copy, Field, Sheet, ui } from './ui';
-import { parseRate, validRate } from './forms';
+import { parseRate, validRate } from '@timework/core/rate';
 
 function Timestamp({
   label,
