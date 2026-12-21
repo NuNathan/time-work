@@ -97,6 +97,49 @@
 .bank-txns .pill {
   margin-left: 6px;
 }
+
+/* Transactions, a day at a time */
+.txn-days {
+  display: grid;
+  gap: 18px;
+}
+.txn-day-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 2px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: var(--canvas);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--slate);
+}
+.txn-day .bank-txns > * {
+  padding: 9px 12px;
+  gap: 14px;
+}
+.txn-badge {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 11px;
+  font-weight: 800;
+  font-size: 15px;
+}
+.txn-amount {
+  font-weight: 700;
+}
+.txn-amount.in {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: #e3f4ec;
+  color: var(--good);
+}
 .bank-txns .num,
 .bank-log .num {
   white-space: nowrap;
@@ -537,6 +580,7 @@
   align-content: start;
   padding: 18px;
   border: 1px solid var(--edge);
+  border-top: 3px solid var(--kind);
   border-radius: 14px;
   background: var(--paper);
 }
@@ -575,21 +619,19 @@
 .sl-fact {
   display: grid;
   padding: 10px 12px;
-  background: var(--kind-soft);
+  background: var(--paper);
 }
 .sl-fact b {
   font-size: 16px;
 }
-.sl-warn {
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: #fdf1e3;
-  color: #7a4a0c;
+.sl-warn,
+.sl-ok {
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid #e3a54a;
+  color: #6e4a17;
 }
 .sl-ok {
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: #e5f4ec;
+  border-left-color: #5bb08a;
   color: #165c40;
 }
 .sl-whatif .field input {
@@ -912,6 +954,69 @@
   background: var(--ink);
   opacity: 0.55;
 }
+/* Plan used, with any overrun drawn past the plan to its real size */
+.pace-bar {
+  position: relative;
+  display: block;
+  height: 12px;
+}
+.pace-bar::before {
+  /* The room past the plan: a faint rail the overrun runs along */
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 99px;
+  background: repeating-linear-gradient(90deg, var(--edge) 0 4px, transparent 4px 8px);
+}
+.pace-plan {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--soft);
+}
+.pace-fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--good);
+}
+.pace-bar.ahead .pace-fill {
+  background: #d08a1d;
+}
+.pace-bar.over .pace-fill {
+  background: #c9677a;
+  border-radius: 99px 0 0 99px;
+}
+.pace-over {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 99px 99px 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--danger) 0 5px,
+    #c24b63 5px 9px
+  );
+}
+.pace-bar:not(:has(.pace-plan)) .pace-over {
+  border-radius: 99px;
+}
+.pace-bar.clipped .pace-over {
+  /* Past 3× the plan: the bar fades out instead of ending */
+  -webkit-mask-image: linear-gradient(to right, #000 70%, transparent);
+  mask-image: linear-gradient(to right, #000 70%, transparent);
+}
+.pace-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--ink);
+  opacity: 0.55;
+}
 .vs-key {
   margin: 0;
 }
@@ -922,6 +1027,14 @@
   margin: 0 3px -2px 0;
   background: var(--ink);
   opacity: 0.55;
+}
+.vs-over-key {
+  display: inline-block;
+  width: 22px;
+  height: 8px;
+  margin: 0 3px -1px 0;
+  border-radius: 0 99px 99px 0;
+  background: repeating-linear-gradient(-45deg, var(--danger) 0 4px, #c24b63 4px 7px);
 }
 .vs-spent {
   font-weight: 700;
@@ -944,6 +1057,10 @@
 .vs-status.over {
   color: var(--danger);
 }
+.vs-status.over .block {
+  font-weight: 600;
+  color: #b0606f;
+}
 .vs-status.idle .block {
   color: var(--slate);
 }
@@ -963,7 +1080,8 @@
     grid-template-columns: 1fr auto;
     row-gap: 6px;
   }
-  .vs-bar {
+  .vs-bar,
+  .vs-line .pace-bar {
     grid-column: 1 / -1;
     order: 3;
   }
@@ -1048,6 +1166,9 @@
 }
 .overview-money .panel {
   align-content: start;
+}
+.overview-money .split {
+  align-items: start;
 }
 .watch-list {
   display: grid;
@@ -1177,4 +1298,67 @@
   .risk-presets {
     grid-template-columns: 1fr;
   }
+}
+
+/* All debts in one bar: width is the balance, darkness the interest rate */
+.debt-stack {
+  display: grid;
+  gap: 12px;
+  margin: 4px 22px 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.debt-bar {
+  display: flex;
+  gap: 3px;
+  height: 40px;
+}
+.debt-bar > span {
+  min-width: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.debt-key {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 6px 28px;
+  font-size: 14px;
+}
+.debt-key li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.debt-key i {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  flex: none;
+}
+.debt-key .num:last-child {
+  width: 52px;
+  text-align: right;
+}
+.debt-legend {
+  margin: 0;
+}
+.debt-scale {
+  display: inline-block;
+  width: 44px;
+  height: 8px;
+  margin: 0 2px -1px 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f3d3a6, #9b2c47);
 }

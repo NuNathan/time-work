@@ -9,6 +9,7 @@ import { debtOutlook, retirementOutlook, usePlanModels } from '../plans-data';
 import { Icon, type IconName } from '../ui';
 import { useViewer } from '../viewer';
 import { rowSpent, useMonthVsBudget } from './BankBudget';
+import { PaceBar, paceScale } from '../charts';
 
 // The money half of the overview: one glance at each of the other pages,
 // each linking to where the details live. Everything here is the signed-in
@@ -83,6 +84,8 @@ export function OverviewMoney() {
         .sort((a, b) => b.used / (b.r.planned || 1) - a.used / (a.r.planned || 1))
         .slice(0, 5)
     : [];
+
+  const watchScale = paceScale(watch.map(({ r, used }) => ({ used, planned: r.planned })));
 
   return (
     <section className="overview-money" aria-label="Your money">
@@ -167,7 +170,6 @@ export function OverviewMoney() {
               </div>
               <div className="watch-list">
                 {watch.map(({ r, used }) => {
-                  const ratio = r.planned > 0 ? used / r.planned : 1;
                   const over = used > r.planned + 0.005;
                   return (
                     <div key={r.key} className="watch">
@@ -177,15 +179,14 @@ export function OverviewMoney() {
                           {money(used)} of {money(r.planned)}
                         </span>
                       </span>
-                      <span className="vs-bar watch-bar" aria-hidden="true">
-                        <span
-                          className={
-                            'vs-fill ' +
-                            (over ? 'over' : r.planned > 0 && used > r.planned * month.pace + 0.5 ? 'ahead' : 'ok')
-                          }
-                          style={{ width: `${Math.min(100, ratio * 100)}%` }}
+                      <span className="watch-bar">
+                        <PaceBar
+                          used={used}
+                          planned={r.planned}
+                          pace={month.pace}
+                          scale={watchScale}
+                          tone={over ? 'over' : r.planned > 0 && used > r.planned * month.pace + 0.5 ? 'ahead' : 'ok'}
                         />
-                        {r.planned > 0 && <span className="vs-pace" style={{ left: `${month.pace * 100}%` }} />}
                       </span>
                       <span className={'small num watch-left' + (over ? ' bad' : '')}>
                         {over ? `${money(used - r.planned)} over` : `${money(r.planned - used)} left`}

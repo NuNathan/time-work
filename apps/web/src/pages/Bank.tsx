@@ -525,6 +525,30 @@ function Accounts({ overview, openSettings }: { overview: BankOverview; openSett
   );
 }
 
+/** Transactions grouped by day, newest day first, keeping each day's order. */
+function byDay<T extends { day: string }>(list: T[]) {
+  const days = new Map<string, T[]>();
+  for (const t of list) days.set(t.day, [...(days.get(t.day) ?? []), t]);
+  return [...days.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+// A soft tint per spending category, so a list of payees can be scanned by kind.
+const badgeTints = [
+  ['#ece8ff', '#4b2fc0'],
+  ['#dff1ef', '#16706a'],
+  ['#fdeedd', '#a6580f'],
+  ['#fbe3ea', '#a8324f'],
+  ['#e2eefa', '#225f93'],
+  ['#e9f2df', '#4c7a24'],
+  ['#f3e6f8', '#7c3596'],
+];
+function badgeColor(category: string | null | undefined) {
+  let h = 0;
+  for (const c of category ?? '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const [background, color] = badgeTints[h % badgeTints.length];
+  return { background, color };
+}
+
 function Transactions({ overview, openSettings }: { overview: BankOverview; openSettings: () => void }) {
   const today = useToday();
   const [days, setDays] = useState(30);
@@ -554,22 +578,43 @@ function Transactions({ overview, openSettings }: { overview: BankOverview; open
           No transactions yet. Right after connecting, the bank can take a few minutes to send them.
         </p>
       ) : (
-        <div className="list bank-txns">
-          {shown.map((t) => (
-            <div key={t.id}>
-              <span className="muted small num bank-day">{dayLabel(t.day)}</span>
-              <span className="grow">
-                <b>{t.merchant ?? t.name}</b>
-                {t.pending && <span className="pill">Pending</span>}
-                <span className="muted small block">
-                  {categoryLabel(t.category)} · {names.get(t.accountId) ? accountLabel(names.get(t.accountId)!) : 'Account'}
-                </span>
-              </span>
-              <span className={'num' + (t.amount < 0 ? ' good' : '')}>
-                {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
-              </span>
-            </div>
-          ))}
+        <div className="txn-days">
+          {byDay(shown).map(([day, list]) => {
+            const out = list.reduce((a, t) => a + Math.max(0, t.amount), 0);
+            return (
+              <section key={day} className="txn-day" aria-label={dayLabel(day)}>
+                <h3 className="txn-day-head">
+                  <span>
+                    {day === today ? 'Today' : day === shiftDay(today, -1) ? 'Yesterday' : dayLabel(day)}
+                  </span>
+                  {out > 0 && <span className="num">{moneyExact(out)} out</span>}
+                </h3>
+                <div className="list bank-txns">
+                  {list.map((t) => {
+                    const name = t.merchant ?? t.name;
+                    return (
+                      <div key={t.id}>
+                        <span className="txn-badge" style={badgeColor(t.category)} aria-hidden="true">
+                          {name.trim().charAt(0).toUpperCase()}
+                        </span>
+                        <span className="grow">
+                          <b>{name}</b>
+                          {t.pending && <span className="pill">Pending</span>}
+                          <span className="muted small block">
+                            {categoryLabel(t.category)} ·{' '}
+                            {names.get(t.accountId) ? accountLabel(names.get(t.accountId)!) : 'Account'}
+                          </span>
+                        </span>
+                        <span className={'num txn-amount' + (t.amount < 0 ? ' in' : '')}>
+                          {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
       {days < 360 && (

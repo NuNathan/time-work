@@ -8,6 +8,15 @@ import { moneyTick } from './format';
 // table view so nothing depends on hovering.
 
 export type Series = { key: string; label: string; color: string };
+/** A second measure drawn as a line over the columns, on its own right-hand axis. */
+export type Overlay = {
+  label: string;
+  /** One value per column. */
+  values: number[];
+  format: (value: number) => string;
+  tick: (value: number) => string;
+  color: string;
+};
 export type Column = {
   key: string;
   label: string;
@@ -57,6 +66,8 @@ export function ColumnChart({
   tick = moneyTick,
   height = 260,
   caption,
+  line,
+  axisLabel,
 }: {
   columns: Column[];
   series: Series[];
@@ -64,24 +75,46 @@ export function ColumnChart({
   tick?: (value: number) => string;
   height?: number;
   caption: string;
+  line?: Overlay;
+  /** What the left axis measures, shown above it when there's a line. */
+  axisLabel?: string;
 }) {
   const { box, show, hide, node } = useTip();
   const [table, setTable] = useState(false);
   const [svg, width] = useWidth(720);
   const left = 56;
+  const right = line ? 48 : 0;
   const bottom = 26;
-  const top = 8;
+  const top = line ? 26 : 8;
   const plotH = height - bottom - top;
+  const plotRight = width - right;
   const totals = columns.map((c) => series.reduce((sum, s) => sum + (c.values[s.key] ?? 0), 0));
   const max = niceMax(Math.max(0, ...totals));
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
-  const band = (width - left) / Math.max(columns.length, 1);
+  const band = (plotRight - left) / Math.max(columns.length, 1);
   const barW = Math.min(28, band * 0.56);
   const y = (v: number) => top + plotH - (v / max) * plotH;
-  const labelEvery = Math.ceil(columns.length / 12);
+  // The line's own scale. Too few units to split into whole steps reads as 0–4.
+  const lineMax = line ? Math.max(4, niceMax(Math.max(0, ...line.values))) : 1;
+  const yLine = (v: number) => top + plotH - (v / lineMax) * plotH;
+  const center = (i: number) => left + i * band + band / 2;
+  const linePath = line
+    ?.values.map((v, i) => `${i ? 'L' : 'M'}${center(i).toFixed(1)},${yLine(v).toFixed(1)}`)
+    .join('');
+  const lineRow = (i: number) =>
+    line ? [{ color: line.color, label: line.label, value: line.format(line.values[i] ?? 0) }] : [];
+  // Text keeps its size on narrow charts, so label every month only when ~30px fits each.
+  const labelEvery = Math.max(Math.ceil(columns.length / 12), Math.ceil(30 / band));
   return (
     <div className="chart" ref={box}>
-      {series.length > 1 && <Legend items={series} />}
+      {(series.length > 1 || line) && (
+        <Legend
+          items={[
+            ...series,
+            ...(line ? [{ label: line.label, color: line.color, line: true }] : []),
+          ]}
+        />
+      )}
       {table ? (
         <div className="table-wrap" style={{ marginTop: 12 }}>
           <table>
@@ -97,6 +130,7 @@ export function ColumnChart({
                   </th>
                 ))}
                 {series.length > 1 && <th className="r">Total</th>}
+                {line && <th className="r">{line.label}</th>}
               </tr>
             </thead>
             <tbody>
@@ -109,6 +143,7 @@ export function ColumnChart({
                     </td>
                   ))}
                   {series.length > 1 && <td className="r">{format(totals[i])}</td>}
+                  {line && <td className="r">{line.format(line.values[i] ?? 0)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -121,11 +156,29 @@ export function ColumnChart({
           height={height}
           role="img"
           aria-label={caption}
-          style={{ marginTop: series.length > 1 ? 14 : 0 }}
+          style={{ marginTop: series.length > 1 || line ? 14 : 0 }}
         >
+          {line && (
+            <>
+              <text x={left - 10} y={10} textAnchor="end" className="axis-title">
+                {axisLabel ?? 'Pay'}
+              </text>
+              <text x={plotRight + 10} y={10} className="axis-title" style={{ fill: line.color }}>
+                {line.label}
+              </text>
+              {ticks.map((_, k) => {
+                const v = (k / 4) * lineMax;
+                return (
+                  <text key={'r' + k} x={plotRight + 10} y={yLine(v) + 4} className="num" style={{ fill: line.color }}>
+                    {line.tick(v)}
+                  </text>
+                );
+              })}
+            </>
+          )}
           {ticks.map((t) => (
             <g key={t}>
-              <line className="axis-line" x1={left} x2={width} y1={y(t)} y2={y(t)} />
+              <line className="axis-line" x1={left} x2={plotRight} y1={y(t)} y2={y(t)} />
               <text x={left - 10} y={y(t) + 4} textAnchor="end" className="num">
                 {tick(t)}
               </text>
@@ -164,7 +217,7 @@ export function ColumnChart({
                   width={band}
                   height={plotH}
                   tabIndex={0}
-                  aria-label={`${c.title}: ${format(totals[i])}`}
+                  aria-label={`${c.title}: ${format(totals[i])}${line ? `, ${line.label.toLowerCase()} ${line.format(line.values[i] ?? 0)}` : ''}`}
                   onPointerEnter={(e) =>
                     show(e.currentTarget, {
                       title: c.title,
@@ -185,6 +238,7 @@ export function ColumnChart({
                               },
                             ]
                           : []),
+                        ...lineRow(i),
                       ],
                     })
                   }
@@ -197,6 +251,7 @@ export function ColumnChart({
                           label: 'Total',
                           value: format(totals[i]),
                         },
+                        ...lineRow(i),
                       ],
                     })
                   }
@@ -206,7 +261,16 @@ export function ColumnChart({
               </g>
             );
           })}
-          <line className="axis-line" x1={left} x2={width} y1={y(0)} y2={y(0)} stroke="#d6d2e4" />
+          <line className="axis-line" x1={left} x2={plotRight} y1={y(0)} y2={y(0)} stroke="#d6d2e4" />
+          {line && linePath && (
+            <g className="overlay" pointerEvents="none">
+              <path d={linePath} fill="none" stroke="#fff" strokeWidth={5} strokeLinejoin="round" strokeLinecap="round" />
+              <path d={linePath} fill="none" stroke={line.color} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
+              {line.values.map((v, i) => (
+                <circle key={i} cx={center(i)} cy={yLine(v)} r={3.5} fill={line.color} stroke="#fff" strokeWidth={2} />
+              ))}
+            </g>
+          )}
         </svg>
       )}
       {node}
@@ -258,4 +322,55 @@ export function SegmentedBar({
       <Legend items={parts.map((p) => ({ label: p.label, color: p.color }))} />
     </div>
   );
+}
+
+/**
+ * How much of a budget line's plan is used, drawn so that overspending shows
+ * its size. The plan fills the first 1/scale of the track; anything past it
+ * runs on as a hatched overrun, so $15 over and $800 over no longer look the
+ * same. Rows that are compared share one `scale` (see `paceScale`).
+ */
+export function PaceBar({
+  used,
+  planned,
+  pace,
+  tone,
+  scale = 1,
+}: {
+  used: number;
+  planned: number;
+  /** How far through the month it is, 0 to 1. Omit for no pace mark. */
+  pace?: number;
+  tone: 'ok' | 'ahead' | 'over' | 'idle';
+  scale?: number;
+}) {
+  const pct = (f: number) => `${Math.max(0, Math.min(1, f)) * 100}%`;
+  const planEnd = planned > 0 ? 1 / scale : 0;
+  const ratio = planned > 0 ? used / planned : 0;
+  const overrun = planned > 0 ? (Math.min(ratio, scale) - 1) / scale : used > 0 ? 1 : 0;
+  const clipped = planned > 0 ? ratio > scale : used > 0;
+  return (
+    <span className={'pace-bar ' + tone + (clipped ? ' clipped' : '')} aria-hidden="true">
+      {planned > 0 && (
+        <span className="pace-plan" style={{ width: pct(planEnd) }}>
+          <span className="pace-fill" style={{ width: pct(ratio) }} />
+        </span>
+      )}
+      {overrun > 0 && (
+        <span
+          className="pace-over"
+          style={{ left: planned > 0 ? `calc(${pct(planEnd)} + 2px)` : 0, width: pct(overrun) }}
+        />
+      )}
+      {planned > 0 && pace !== undefined && (
+        <span className="pace-mark" style={{ left: pct(pace * planEnd) }} />
+      )}
+    </span>
+  );
+}
+
+/** One scale for a set of PaceBars: the biggest overrun, from 1× to 3× the plan. */
+export function paceScale(lines: { used: number; planned: number }[]) {
+  const worst = Math.max(1, ...lines.filter((l) => l.planned > 0).map((l) => l.used / l.planned));
+  return Math.min(3, worst);
 }

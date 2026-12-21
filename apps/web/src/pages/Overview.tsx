@@ -157,10 +157,13 @@ export function Overview({ local = false }: { local?: boolean }) {
                     </div>
                   </>
                 ) : null}
+                {sum.hours > 0 && (
                 <div className="stub-line">
                   <span className="label">Hours worked</span>
                   <span className="value num">{hours(sum.hours)}</span>
                 </div>
+                )}
+                {sum.hours > 0 && (
                 <div className="stub-line">
                   <span className="label">Average per hour</span>
                   <span className="value num">{average}</span>
@@ -177,36 +180,38 @@ export function Overview({ local = false }: { local?: boolean }) {
                     )
                   )}
                 </div>
+                )}
               </div>
             </section>
 
-            <div className="split">
-              <section className="panel">
-                <div className="panel-head">
-                  <h2>Earnings by month</h2>
-                  <span className="muted small">{money(sum.earnings)}</span>
-                </div>
-                <ColumnChart
-                  columns={columns}
-                  series={series}
-                  format={money}
-                  caption={`Earnings by month, ${range.label.toLowerCase()}`}
-                />
-              </section>
-              <section className="panel">
-                <div className="panel-head">
-                  <h2>Hours by month</h2>
-                  <span className="muted small">{hours(sum.hours)}</span>
-                </div>
-                <ColumnChart
-                  columns={hourColumns}
-                  series={[{ key: 'hours', label: 'Hours', color: '#6243D9' }]}
-                  format={hours}
-                  tick={(v) => String(Math.round(v))}
-                  caption={`Hours by month, ${range.label.toLowerCase()}`}
-                />
-              </section>
-            </div>
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Pay and hours by month</h2>
+                <span className="muted small">
+                  {money(sum.earnings)} · {hours(sum.hours)}
+                </span>
+              </div>
+              <ColumnChart
+                columns={columns}
+                series={series}
+                format={money}
+                axisLabel="Pay"
+                height={300}
+                line={{
+                  label: 'Hours',
+                  values: hourColumns.map((c) => c.values.hours),
+                  format: hours,
+                  tick: (v) => String(Math.round(v)),
+                  color: '#27204B',
+                }}
+                caption={`Pay and hours worked by month, ${range.label.toLowerCase()}`}
+              />
+              {sum.hours === 0 && (
+                <p className="muted small">
+                  No hours logged in this period. Hours you log on My work show as the line.
+                </p>
+              )}
+            </section>
 
             <section className="panel">
               <div className="panel-head">

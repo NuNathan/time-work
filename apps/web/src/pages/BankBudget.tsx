@@ -21,6 +21,7 @@ import { shiftDay, useBankOverview, useSpendingTransactions, useToday } from '..
 import { newId, type BudgetScope, type BudgetState, type Category } from '../budget-data';
 import { dayLabel, money, moneyExact, monthLong } from '../format';
 import { reason } from '../records';
+import { PaceBar, paceScale } from '../charts';
 import { Icon, Stat, Tabs } from '../ui';
 import { useViewer } from '../viewer';
 import { bundle, toRows, type Draft } from './Plan';
@@ -746,6 +747,12 @@ export function MonthSoFar({
       </p>
     );
 
+  // Every line shares one scale, so overruns can be compared down the table.
+  const scale = paceScale(
+    rows.flatMap((r) => [r, ...(r.children ?? [])]).map((r) => ({ used: spentOf(r.txns), planned: r.planned })),
+  );
+  const times = (ratio: number) => (ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)) + '×';
+
   const txnList = (list: BankTxn[]) => (
     <div className="flow-txns">
       {[...list]
@@ -802,13 +809,13 @@ export function MonthSoFar({
               </span>
             </span>
           </span>
-          <span className="vs-bar" aria-hidden="true">
-            <span
-              className={'vs-fill ' + status.css}
-              style={{ width: `${Math.min(100, ratio * 100)}%` }}
-            />
-            {r.planned > 0 && <span className="vs-pace" style={{ left: `${pace * 100}%` }} />}
-          </span>
+          <PaceBar
+            used={used}
+            planned={r.planned}
+            pace={pace}
+            scale={scale}
+            tone={status.css as 'ok' | 'ahead' | 'over' | 'idle'}
+          />
           <span className="num vs-spent">
             {moneyExact(used)}
             <span className="muted small block">of {money(r.planned)}</span>
@@ -817,6 +824,9 @@ export function MonthSoFar({
             {over || r.planned === 0 ? status.text : `${money(rest)} left`}
             {!over && r.planned > 0 && (
               <span className="block">{status.text}</span>
+            )}
+            {over && r.planned > 0 && (
+              <span className="block">{times(ratio)} the plan</span>
             )}
           </span>
         </button>
@@ -932,7 +942,9 @@ export function MonthSoFar({
                   Each bar fills up as you spend that line’s plan for {monthLong(month)}.{' '}
                   <i className="vs-pace-key" aria-hidden="true" /> The mark is day{' '}
                   {Number(today.slice(8, 10))} of {daysIn(month)}: spending past it means
-                  you’re going faster than an even pace through the month.
+                  you’re going faster than an even pace through the month.{' '}
+                  <i className="vs-over-key" aria-hidden="true" /> Stripes past the plan show how
+                  far over a line went, faded past {times(scale)}.
                 </p>
               )}
               {!rows.length ? (
@@ -952,7 +964,6 @@ export function MonthSoFar({
                 <div className="vs-table vs-extra">
                   <h3 className="bank-group-title">Saved this month</h3>
                   {saved.map((r) => {
-                    const ratio = r.planned > 0 ? Math.max(0, r.saved) / r.planned : r.saved > 0 ? 1 : 0;
                     const done = r.saved >= r.planned - 0.005;
                     const expanded = open.has(r.key);
                     const css = done ? 'ok' : r.saved <= 0 ? 'idle' : 'ok';
@@ -972,12 +983,11 @@ export function MonthSoFar({
                               <span className="muted small block">Into {r.account}</span>
                             </span>
                           </span>
-                          <span className="vs-bar" aria-hidden="true">
-                            <span
-                              className={'vs-fill ' + css}
-                              style={{ width: `${Math.min(100, ratio * 100)}%` }}
-                            />
-                          </span>
+                          <PaceBar
+                            used={Math.max(0, r.saved)}
+                            planned={r.planned}
+                            tone={css as 'ok' | 'idle'}
+                          />
                           <span className="num vs-spent">
                             {r.saved < 0 ? '−' : ''}
                             {moneyExact(Math.abs(r.saved))}

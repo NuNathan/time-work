@@ -280,12 +280,16 @@ export function PageHead({ title, children }: { title: string; children?: ReactN
   );
 }
 
-export function Legend({ items }: { items: { label: string; color: string }[] }) {
+export function Legend({
+  items,
+}: {
+  items: { label: string; color: string; line?: boolean }[];
+}) {
   return (
     <div className="legend">
       {items.map((i) => (
         <span key={i.label}>
-          <i className="swatch" style={{ background: i.color }} />
+          <i className={'swatch' + (i.line ? ' line' : '')} style={{ background: i.color }} />
           {i.label}
         </span>
       ))}

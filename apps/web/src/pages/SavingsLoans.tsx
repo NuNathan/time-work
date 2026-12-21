@@ -95,6 +95,8 @@ export function SavingsLoans() {
         {!debts.length ? (
           <p className="muted sl-none">Nothing owed on your connected loans and cards.</p>
         ) : (
+          <>
+          {debts.length > 1 && <DebtStack debts={debts} />}
           <div className="sl-grid">
             {debts.map((m) => (
               <LoanCard
@@ -108,6 +110,7 @@ export function SavingsLoans() {
               />
             ))}
           </div>
+          </>
         )}
         {data.transactions && <OutsidePayments models={models} txns={txns} names={names} />}
       </section>
@@ -187,6 +190,70 @@ function SectionHead({
         <span className="small muted">{figureLabel}</span>
       </div>
     </header>
+  );
+}
+
+/** Mix two hex colours: t = 0 gives a, 1 gives b. */
+function mix(a: string, b: string, t: number) {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return (
+    '#' +
+    [0, 1, 2]
+      .map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+/**
+ * Every debt in one bar: each part as wide as what's owed on it and as dark
+ * as its interest rate, so the biggest and the most expensive debts both
+ * stand out before reading the cards.
+ */
+function DebtStack({ debts }: { debts: Model[] }) {
+  const total = debts.reduce((a, m) => a + m.balance, 0) || 1;
+  const sorted = [...debts].sort((a, b) => b.balance - a.balance);
+  const tone = (rate: number) => mix('#f3d3a6', '#9b2c47', Math.min(1, rate / 25));
+  return (
+    <div className="debt-stack">
+      <div
+        className="debt-bar"
+        role="img"
+        aria-label={sorted
+          .map((m) => `${accountLabel(m.account)}: ${money(m.balance)} at ${pct(m.rate)}`)
+          .join(', ')}
+      >
+        {sorted.map((m) => {
+          const share = m.balance / total;
+          return (
+            <span
+              key={m.account.id}
+              style={{ flex: `${share} 1 0`, background: tone(m.rate), color: m.rate > 11 ? '#fff' : '#5a3410' }}
+              title={`${accountLabel(m.account)}: ${money(m.balance)} at ${pct(m.rate)}`}
+            >
+              {share > 0.18 && (
+                <>
+                  <b>{m.account.name}</b> {money(m.balance)}
+                </>
+              )}
+            </span>
+          );
+        })}
+      </div>
+      <ul className="debt-key">
+        {sorted.map((m) => (
+          <li key={m.account.id}>
+            <i style={{ background: tone(m.rate) }} />
+            <span className="grow">{m.account.name}</span>
+            <span className="num">{money(m.balance)}</span>
+            <span className="num muted">{pct(m.rate)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small debt-legend">
+        Width is what you owe. <span className="debt-scale" aria-hidden="true" /> Darker means a
+        higher interest rate.
+      </p>
+    </div>
   );
 }
 
