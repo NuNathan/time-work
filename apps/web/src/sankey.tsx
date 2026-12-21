@@ -5,13 +5,17 @@ import { money } from './format';
 const dollars = (v: number) => '$' + Math.round(v).toLocaleString('en-CA');
 
 // Money flow: gross income splits into taxes and take-home, and take-home into
-// budget categories. Income is teal and money going out is red, after the
-// reference chart. Colors are attributes, not CSS, so exported files match.
+// budget categories. Income is teal and spending is red, after the reference
+// chart; taxes are amber and savings green so each kind of outflow reads apart.
+// Colors are attributes, not CSS, so exported files match.
 
-const IN = '#4D8584';
-const IN_LINK = '#A0CFD1';
-const OUT = '#B45050';
-const OUT_LINK = '#E6AEAE';
+type Kind = 'income' | 'tax' | 'spending' | 'saving';
+const COLORS: Record<Kind, { node: string; link: string }> = {
+  income: { node: '#4D8584', link: '#A0CFD1' },
+  tax: { node: '#C7772A', link: '#F2CFA4' },
+  spending: { node: '#B45050', link: '#E6AEAE' },
+  saving: { node: '#2F8A5B', link: '#AEDCC1' },
+};
 const INK = '#241F3D';
 const SLATE = '#68647C';
 const FONT = "'Manrope Variable', Manrope, system-ui, sans-serif";
@@ -24,7 +28,7 @@ export type FlowInput = {
   leftLabel?: string;
 };
 
-type N = { name: string; income: boolean };
+type N = { name: string; kind: Kind };
 type L = { source: number; target: number; value: number };
 
 export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
@@ -39,9 +43,9 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
 
   const graph = useMemo(() => {
     const nodes: N[] = [
-      { name: 'Gross income', income: true },
-      { name: 'Take-home pay', income: true },
-      { name: 'Taxes', income: false },
+      { name: 'Gross income', kind: 'income' },
+      { name: 'Take-home pay', kind: 'income' },
+      { name: 'Taxes', kind: 'tax' },
     ];
     const links: L[] = [];
     if (net > 0) links.push({ source: 0, target: 1, value: net });
@@ -50,7 +54,7 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
     // the labels keep the real amounts.
     const scale = spent > net && spent > 0 ? net / spent : 1;
     for (const c of planned) {
-      nodes.push({ name: c.name, income: false });
+      nodes.push({ name: c.name, kind: c.kind });
       links.push({
         source: 1,
         target: nodes.length - 1,
@@ -58,7 +62,7 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
       });
     }
     if (left > 0.005) {
-      nodes.push({ name: flow.leftLabel ?? 'Not yet planned', income: true });
+      nodes.push({ name: flow.leftLabel ?? 'Not yet planned', kind: 'income' });
       links.push({ source: 1, target: nodes.length - 1, value: left });
     }
     const layout = sankey<N, L>()
@@ -137,14 +141,13 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
           <g transform="translate(0, 48)">
             {graph.links.map((l, i) => {
               const target = l.target as unknown as N & { index: number };
-              const toIncome = target.income;
               const active = hover === null || hover === i;
               return (
                 <path
                   key={i}
                   d={path(l) ?? undefined}
                   fill="none"
-                  stroke={toIncome ? IN_LINK : OUT_LINK}
+                  stroke={COLORS[target.kind].link}
                   strokeOpacity={active ? 0.85 : 0.35}
                   strokeWidth={Math.max(1, l.width ?? 1)}
                   onPointerEnter={() => setHover(i)}
@@ -171,9 +174,18 @@ export function MoneyFlow({ flow, title }: { flow: FlowInput; title: string }) {
                     width={x1 - x0}
                     height={Math.max(1, y1 - y0)}
                     rx={2}
-                    fill={n.income ? IN : OUT}
+                    fill={COLORS[n.kind].node}
                   />
-                  <text x={x1 + 8} y={mid + 4.5} fontSize={13}>
+                  {/* A white halo keeps labels readable where they cross a flow. */}
+                  <text
+                    x={x1 + 8}
+                    y={mid + 4.5}
+                    fontSize={13}
+                    stroke="#FFFFFF"
+                    strokeWidth={4}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
                     <tspan fontWeight={700} fill={INK}>
                       {n.name}
                     </tspan>

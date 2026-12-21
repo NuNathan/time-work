@@ -110,11 +110,14 @@ function SignedInAccount() {
 
   return (
     <div className="page">
-      <PageHead title="Account" />
+      <PageHead title="Account">Your profile, sign-in security and the data you keep here.</PageHead>
       <section className="panel">
-        <h2>{me.email}</h2>
+        <div className="panel-head">
+          <h2>Profile</h2>
+          <span className="muted small">{me.email}</span>
+        </div>
         <form
-          className="dialog-body"
+          className="profile-form"
           onSubmit={async (e) => {
             e.preventDefault();
             try {
@@ -157,18 +160,16 @@ function SignedInAccount() {
             Used for all years. Choose where you lived on December 31 for the year you’re reviewing.
             Household members see your name and province.
           </p>
-          <div>
+          <div className="row">
             <button className="button" disabled={!fullName.trim()}>
               Save profile
+            </button>
+            <button type="button" className="button secondary" onClick={() => void leave()}>
+              Sign out
             </button>
           </div>
           {notice && <p role="status">{notice}</p>}
         </form>
-        <div>
-          <button className="button secondary" onClick={() => void leave()}>
-            Sign out
-          </button>
-        </div>
       </section>
       <TwoFactorPanel />
       <DataPanel />

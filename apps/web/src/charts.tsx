@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Legend, useTip } from './ui';
 import { moneyTick } from './format';
 
@@ -20,6 +20,28 @@ function niceMax(value: number) {
   const power = 10 ** Math.floor(Math.log10(value));
   for (const step of [1, 2, 2.5, 5, 10]) if (step * power >= value) return step * power;
   return 10 * power;
+}
+
+/**
+ * The drawn width of an SVG in CSS pixels, so its viewBox matches the screen
+ * and axis text stays at its CSS size instead of scaling with the chart.
+ */
+function useWidth(fallback: number) {
+  const ref = useRef<SVGSVGElement>(null);
+  const [width, setWidth] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setWidth(w);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+  return [ref, width] as const;
 }
 
 /** A rect with 4px rounded top corners and a square base. */
@@ -45,7 +67,7 @@ export function ColumnChart({
 }) {
   const { box, show, hide, node } = useTip();
   const [table, setTable] = useState(false);
-  const width = 720;
+  const [svg, width] = useWidth(720);
   const left = 56;
   const bottom = 26;
   const top = 8;
@@ -54,7 +76,7 @@ export function ColumnChart({
   const max = niceMax(Math.max(0, ...totals));
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
   const band = (width - left) / Math.max(columns.length, 1);
-  const barW = Math.min(24, band * 0.62);
+  const barW = Math.min(28, band * 0.56);
   const y = (v: number) => top + plotH - (v / max) * plotH;
   const labelEvery = Math.ceil(columns.length / 12);
   return (
@@ -94,7 +116,9 @@ export function ColumnChart({
         </div>
       ) : (
         <svg
+          ref={svg}
           viewBox={`0 0 ${width} ${height}`}
+          height={height}
           role="img"
           aria-label={caption}
           style={{ marginTop: series.length > 1 ? 14 : 0 }}

@@ -457,7 +457,8 @@ p {
 .stub-line {
   display: grid;
   gap: 2px;
-  align-content: start;
+  /* Values share a baseline even when a label wraps onto two lines. */
+  align-content: end;
 }
 .stub-line .label {
   font-size: 13px;
@@ -645,6 +646,7 @@ tfoot td {
   padding: 18px 20px;
   display: grid;
   gap: 2px;
+  align-content: start;
   border-right: 1px solid var(--grid);
 }
 .stat:last-child {
@@ -767,6 +769,12 @@ tfoot td {
   }
   .auth-art {
     min-height: 300px;
+  }
+  .auth-art .sun {
+    width: 200px;
+    height: 200px;
+    right: -60px;
+    top: -80px;
   }
 }
 
@@ -1424,4 +1432,11 @@ li.click-row {
 .work-amount.not-counted .block {
   text-decoration: none;
   display: block;
+}
+
+/* Account: a form that reads as one column instead of spanning the panel */
+.profile-form {
+  display: grid;
+  gap: 14px;
+  max-width: 560px;
 }

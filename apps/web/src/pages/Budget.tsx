@@ -49,7 +49,9 @@ export function Budget() {
   return (
     <div className="page budget-page">
       <div className="budget-head">
-        <PageHead title="Budget" />
+        <PageHead title="Budget">
+          Plan where your take-home pay goes each month, then log what you spend.
+        </PageHead>
         <BudgetScopeTabs scope={scope} onChange={setScope} />
       </div>
       <div className="budget-views" role="group" aria-label="Budget view">

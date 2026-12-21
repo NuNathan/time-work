@@ -312,7 +312,7 @@ function Detail({
     | { kind: 'hours'; entry?: HoursEntry }
     | { kind: 'extra'; entry?: ExtraPay }
   >(null);
-  const [months, setMonths] = useState(6);
+  const [months, setMonths] = useState(2);
   const archiving = useSave();
   const editable = person.isMe;
   const canLog = editable && !w.archived;
@@ -527,7 +527,7 @@ function Detail({
             })}
             {byMonth.size > months && (
               <div>
-                <button className="button secondary small" onClick={() => setMonths(months + 12)}>
+                <button className="button secondary small" onClick={() => setMonths(months + 6)}>
                   Show earlier months
                 </button>
               </div>
@@ -573,6 +573,8 @@ function Detail({
                   : 'Hours, shifts, tips and other pay you log count as income.'}
               </span>
             </dd>
+          </div>
+          <div>
             <dt>Pay you record</dt>
             <dd>
               {w.takeHome ? 'Take-home, after tax' : 'Before tax'}
