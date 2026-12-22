@@ -4,7 +4,7 @@
   "installCommand": "npm ci",
   "buildCommand": "npx convex deploy --cmd-url-env-var-name VITE_CONVEX_URL --cmd 'npm run build -w @timework/web'",
   "outputDirectory": "apps/web/dist",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- apps/web packages/core convex package.json package-lock.json vercel.json",
+  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && cd \"$(git rev-parse --show-toplevel)\" && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- apps/web packages/core convex package.json package-lock.json vercel.json",
   "headers": [
     {
       "source": "/assets/(.*)",
