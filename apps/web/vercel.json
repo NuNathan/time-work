@@ -1,10 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm ci --include-workspace-root -w @timework/web",
-  "buildCommand": "test -f convex/schema.ts || { echo 'Set the Vercel Root Directory to the repository root.' >&2; exit 1; }; npx convex deploy --cmd-url-env-var-name VITE_CONVEX_URL --cmd 'npm run build -w @timework/web'",
-  "outputDirectory": "apps/web/dist",
-  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && cd \"$(git rev-parse --show-toplevel)\" && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- apps/web packages/core convex package.json package-lock.json vercel.json",
+  "framework": "vite",
+  "installCommand": "cd ../.. && npm ci --include-workspace-root -w @timework/web",
+  "buildCommand": "cd ../.. && npx convex deploy --cmd-url-env-var-name VITE_CONVEX_URL --cmd 'npm run build -w @timework/web'",
+  "outputDirectory": "dist",
+  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && cd \"$(git rev-parse --show-toplevel)\" && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- apps/web packages/core convex package.json package-lock.json",
   "headers": [
     {
       "source": "/assets/(.*)",

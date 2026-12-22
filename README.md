@@ -17,9 +17,8 @@ backup to move browser-only records to an account.
 | [convex](convex) | The backend: accounts, synced records, households and budgets |
 | [docs](docs) | How things work and how to design screens |
 
-Use Node.js 22.13 or later on the 22.x line. That's what `engines` in the root
-`package.json` asks for and what Vercel builds with. Node 24.3+ also works
-locally, though npm warns that it doesn't match `engines`. This is an npm
+Use Node.js 26, the current LTS line. That's what `engines` in the root
+`package.json` asks for and what Vercel builds with. This is an npm
 workspace, so install once at the root.
 
 ## Get started
@@ -52,17 +51,20 @@ npm run build -w @timework/web
 
 ## Deploy the website to Vercel
 
-[vercel.json](vercel.json) does the configuration. On each push, Vercel
-installs the workspace, deploys `convex/` to your **production** Convex
-deployment, then builds `apps/web` pointed at it.
+[apps/web/vercel.json](apps/web/vercel.json) does the configuration. On each
+push, Vercel installs the website and the root packages, deploys `convex/` to
+your **production** Convex deployment, then builds `apps/web` pointed at it.
+Its commands start with `cd ../..` because `convex/` and the lockfile live at
+the repository root.
 
 1. In the [Convex dashboard](https://dashboard.convex.dev), open this
    project, switch to the production deployment (create it if asked), and
    under **Settings → General** generate a **production deploy key** with the
    `deployment:deploy` permission.
-2. In Vercel, **Add New → Project** and import this repository. Leave
-   **Root Directory** as the repository root. Build settings come from
-   `vercel.json`, so leave them alone.
+2. In Vercel, **Add New → Project** and import this repository. Set
+   **Root Directory** to `apps/web` and keep **Include files outside the root
+   directory** on. Build settings come from `apps/web/vercel.json`, so leave
+   them alone.
 3. Under **Environment Variables**, add `CONVEX_DEPLOY_KEY` with the key,
    for the **Production** environment only, then deploy.
 
