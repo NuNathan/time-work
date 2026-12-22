@@ -288,3 +288,81 @@ test('matchSpending sorts spending into budget lines', async () => {
   assert.deepEqual(m.byGroup.get('Streaming')?.map((x) => x.id), ['8']);
   assert.deepEqual(m.unplanned.map((l) => l.label), ['Shopping']);
 });
+
+test('internet and phone bills are separate categories', async () => {
+  const { budgetCategoryFor } = await import('../src/bank');
+  const bill = (detailed: string) => txn('2026-12-01', 80, 'BILL', { category: 'RENT_AND_UTILITIES', detailed });
+  assert.equal(budgetCategoryFor(bill('RENT_AND_UTILITIES_INTERNET_AND_CABLE')), 'Internet');
+  assert.equal(budgetCategoryFor(bill('RENT_AND_UTILITIES_TELEPHONE')), 'Phone');
+});
+
+test('category rules move a payee, or one transaction, to another category', async () => {
+  const { applyCategoryRules, budgetCategoryFor } = await import('../src/bank');
+  const shop = { category: 'GENERAL_MERCHANDISE', detailed: 'GENERAL_MERCHANDISE_SUPERSTORES', merchant: 'Costco' };
+  const a = txn('2026-12-01', 180, 'COSTCO WHOLESALE #123', shop);
+  const b = txn('2026-12-08', 60, 'COSTCO WHOLESALE #123', shop);
+  const refund = txn('2026-12-09', -20, 'COSTCO WHOLESALE #123', shop);
+  const card = txn('2026-12-10', 500, 'PAYMENT THANK YOU', {
+    category: 'LOAN_PAYMENTS',
+    detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT',
+  });
+  const rent = txn('2026-12-01', 1400, 'E-TRANSFER TO LANDLORD', {
+    category: 'TRANSFER_OUT',
+    detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER',
+  });
+  const out = applyCategoryRules([a, b, refund, card, rent], {
+    payees: [
+      { key: sourceKey(a), name: 'Costco', category: 'Groceries' },
+      { key: sourceKey(card), name: 'Card', category: 'Shopping' },
+    ],
+    txns: [
+      { id: b.id, category: 'Home' },
+      { id: rent.id, category: 'Rent' },
+    ],
+  });
+  assert.deepEqual(
+    out.map((t) => [budgetCategoryFor(t), t.chosenFor ?? null]),
+    [
+      ['Groceries', 'payee'],
+      ['Home', 'one'], // A single choice wins over the payee's
+      ['Groceries', 'payee'], // Refunds follow their payee
+      [null, null], // Paying a card isn't spending
+      ['Rent', 'one'], // An e-transfer can be rent
+    ],
+  );
+  const flow = monthFlow(out);
+  assert.deepEqual(
+    flow.out.map((l) => l.label).sort(),
+    ['Credit card payments', 'Groceries', 'Home', 'Rent'],
+  );
+});
+
+test('a line can be told which categories it counts', async () => {
+  const { lineCategories, lineForCategory, matchSpending } = await import('../src/bank');
+  // By name, "Internet and phone" counts both.
+  assert.deepEqual(lineCategories({ name: 'Internet and phone' }), ['Internet', 'Phone']);
+  assert.deepEqual(lineCategories({ name: 'Groceries', matches: [] }), ['Groceries']);
+  const internetOnly = { id: 'net', name: 'Internet and phone', matches: ['Internet'] };
+  assert.deepEqual(lineCategories(internetOnly), ['Internet']);
+  assert.equal(lineForCategory('Phone', [internetOnly]), null);
+
+  const bill = (id: string, detailed: string) =>
+    txn('2026-12-03', 70, 'TELCO ' + id, { id, category: 'RENT_AND_UTILITIES', detailed });
+  const txns = [
+    bill('internet', 'RENT_AND_UTILITIES_INTERNET_AND_CABLE'),
+    bill('phone', 'RENT_AND_UTILITIES_TELEPHONE'),
+    txn('2026-12-04', 210, 'COSTCO', { id: 'costco', category: 'GENERAL_MERCHANDISE', chosen: 'Groceries' }),
+  ];
+  // Shared internet; the phone bill stays the person's own.
+  const before = matchSpending(monthFlow(txns), [], new Map(), [{ id: 'net', name: 'Internet and phone' }]);
+  assert.deepEqual(before.household.get('net')?.map((t) => t.id).sort(), ['internet', 'phone']);
+  const after = matchSpending(
+    monthFlow(txns),
+    [{ id: 'food', name: 'Food', matches: ['Groceries', 'Eating out'] }],
+    new Map(),
+    [internetOnly],
+  );
+  assert.deepEqual(after.household.get('net')?.map((t) => t.id), ['internet']);
+  assert.deepEqual(after.byLine.get('food')?.map((t) => t.id), ['costco']);
+  assert.deepEqual(after.unplanned.map((l) => l.label), ['Phone']);
+});

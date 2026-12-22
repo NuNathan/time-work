@@ -28,6 +28,19 @@ const MAX_AMOUNT = 10_000_000;
 
 const checkAmount = (amount: number, what: string) => checkAny(amount, what, MAX_AMOUNT);
 
+/** The categories a line counts, trimmed and without repeats. */
+function checkMatches(matches: string[] | undefined) {
+  if (!matches) return undefined;
+  if (matches.length > 40) throw new ConvexError('Choose at most 40 categories for a line.');
+  const seen = new Map<string, string>();
+  for (const m of matches) {
+    const name = m.trim().replace(/\s+/g, ' ');
+    if (!name || name.length > MAX_NAME) throw new ConvexError('Invalid category.');
+    if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+  }
+  return [...seen.values()];
+}
+
 const budgetValidator = v.object({ income: budgetIncome, categories: v.array(budgetCategory) });
 type Category = Infer<typeof budgetCategory>;
 
@@ -221,6 +234,8 @@ export const save = mutation({
       // Only shared items are split.
       if (members && c.split) clean.split = checkSplit(c.split, members);
       if (c.account && c.kind === 'saving' && accounts.has(c.account)) clean.account = c.account;
+      const matches = checkMatches(c.matches);
+      if (matches) clean.matches = matches;
       const group = c.group?.trim();
       if (group) {
         if (group.length > MAX_NAME)
@@ -286,6 +301,7 @@ export const moveToHousehold = mutation({
         name: v.string(),
         amount: v.number(),
         kind: v.union(v.literal('spending'), v.literal('saving')),
+        matches: v.optional(v.array(v.string())),
       }),
     ),
     group: v.optional(v.string()),
@@ -325,6 +341,7 @@ export const moveToHousehold = mutation({
         kind: c.kind,
         split: { mode: 'equal' },
         ...(group ? { group } : {}),
+        ...(c.matches ? { matches: checkMatches(c.matches) } : {}),
       });
     }
     if (shared)

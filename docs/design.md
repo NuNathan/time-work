@@ -256,7 +256,11 @@ adds household and budget views. It shares the phone app's palette and Manrope, 
   and Savings, each row showing its share of take-home pay. The summary panel
   shows take-home, the split and what's left to plan (or over budget). It
   stays beside the list on wide screens and moves above it on narrow ones.
-  Moving or removing a category is in the row's **⋯** menu. Edits stay in a
+  Moving or removing a category, and **Choose what counts here** for which
+  bank categories count toward it, are in the row's **⋯** menu. A bank
+  transaction's category is a chip wherever it shows; choosing one opens a
+  picker that applies to every payment to that payee or just the one, and
+  shows where each category lands in the budget. Edits stay in a
   draft per budget until **Save budget**, so switching tabs or budgets
   doesn't lose them. Save only appears once something has changed.
 - In a household, the tabs are **My budget** and **‹Household› shared

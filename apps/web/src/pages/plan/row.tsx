@@ -6,6 +6,7 @@ import { type Category, type MemberIncome } from '../../budget-data';
 import { percent } from '../../format';
 import { Icon } from '../../ui';
 import { PartsLine, splitDescription, splitLabel } from '../Split';
+import { countsSummary } from './counts';
 
 import { type Line, type Row } from './rows';
 import type { FunctionReturnType } from 'convex/server';
@@ -27,6 +28,7 @@ export function PlanRow({
   onSplit,
   toHousehold,
   onGroup,
+  onCounts,
 }: {
   row: Line;
   net: number;
@@ -43,6 +45,8 @@ export function PlanRow({
   onSplit: () => void;
   toHousehold?: () => void;
   onGroup: () => void;
+  /** Chooses which bank categories count toward this line. */
+  onCounts: () => void;
 }) {
   const share = net && c.amount ? c.amount / net : 0;
   return (
@@ -98,6 +102,7 @@ export function PlanRow({
         inGroup={!!c.group?.trim()}
         group={onGroup}
         ungroup={() => edit({ group: undefined })}
+        counts={c.kind === 'spending' ? onCounts : undefined}
       />
       {!isHousehold && c.kind === 'saving' && savers.length > 0 && (
         <label className="plan-row-account small">
@@ -119,6 +124,14 @@ export function PlanRow({
           </select>
         </label>
       )}
+      {c.kind === 'spending' && c.matches && (
+        <span className="plan-row-counts small">
+          <span className="muted">Counts {countsSummary(c)} from the bank</span>{' '}
+          <button type="button" className="link-button" onClick={onCounts}>
+            Change
+          </button>
+        </span>
+      )}
       {repeated && (
         <span className="plan-row-error error small">
           Already a household cost. Your part is in Household share.
@@ -139,6 +152,7 @@ export function RowActions({
   inGroup,
   group,
   ungroup,
+  counts,
 }: {
   name: string;
   kind: Category['kind'];
@@ -150,6 +164,8 @@ export function RowActions({
   inGroup: boolean;
   group: () => void;
   ungroup: () => void;
+  /** For a spending line: choose what bank spending counts toward it. */
+  counts?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -194,6 +210,17 @@ export function RowActions({
           >
             {inGroup ? 'Change group…' : 'Add to a group…'}
           </button>
+          {counts && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                counts();
+              }}
+            >
+              Choose what counts here…
+            </button>
+          )}
           {inGroup && (
             <button
               type="button"

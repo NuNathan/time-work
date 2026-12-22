@@ -19,6 +19,10 @@ export type BankTxn = {
   detailed: string | null;
   channel: string | null;
   pending: boolean;
+  /** The budget category the person chose for it, in place of the bank's. */
+  chosen?: string;
+  /** Whether that choice covers every payment to this payee or only this one. */
+  chosenFor?: 'payee' | 'one';
 };
 
 /** Chequing, savings and credit cards: where spending and pay show up. */
@@ -167,8 +171,34 @@ export function cadenceOf(days: string[]): Cadence | null {
 
 const nominal = (c: Cadence) => CADENCES.find((x) => x.cadence === c)!.days;
 
-/** The budget category a transaction belongs to, or null for transfers and income. */
-export function budgetCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'name'>) {
+/** Every category the bank's own categories map to, in a sensible order for choosing one. */
+export const BUDGET_CATEGORIES = [
+  'Rent',
+  'Mortgage',
+  'Utilities',
+  'Internet',
+  'Phone',
+  'Groceries',
+  'Eating out',
+  'Transportation',
+  'Car payment',
+  'Loan payments',
+  'Insurance',
+  'Health',
+  'Personal care',
+  'Shopping',
+  'Home',
+  'Entertainment',
+  'Travel',
+  'Services',
+  'Donations',
+  'Government and fees',
+  'Bank fees',
+  'Other',
+];
+
+/** The budget category the bank's own category gives, or null for transfers and income. */
+export function bankCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'name'>) {
   if (isTransfer(t)) return null;
   const d = t.detailed ?? '';
   switch (t.category) {
@@ -179,8 +209,8 @@ export function budgetCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'na
       return null;
     case 'RENT_AND_UTILITIES':
       if (d.endsWith('_RENT')) return 'Rent';
-      if (d.endsWith('_INTERNET_AND_CABLE') || d.endsWith('_TELEPHONE'))
-        return 'Internet and phone';
+      if (d.endsWith('_INTERNET_AND_CABLE')) return 'Internet';
+      if (d.endsWith('_TELEPHONE')) return 'Phone';
       return 'Utilities';
     case 'LOAN_PAYMENTS':
       if (d.endsWith('_MORTGAGE_PAYMENT')) return 'Mortgage';
@@ -211,6 +241,54 @@ export function budgetCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'na
     default:
       return 'Other';
   }
+}
+
+/**
+ * The budget category a transaction belongs to: the one the person chose for
+ * it or its payee, or else the bank's. Null for transfers and income.
+ */
+export function budgetCategoryFor(t: Pick<BankTxn, 'category' | 'detailed' | 'name' | 'chosen'>) {
+  return t.chosen ?? bankCategoryFor(t);
+}
+
+// Plaid's kinds of transfer out that always go to the person's own savings.
+// An account transfer can be an e-transfer to someone else, so it isn't here.
+const OWN_MOVES = new Set(['TRANSFER_OUT_SAVINGS', 'TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS']);
+
+/**
+ * Spending, or a refund of spending, that the person can put in a category
+ * of their choosing. Paying a card or moving money to their own savings isn't
+ * spending. An e-transfer for rent is, so it can be given a category.
+ */
+export function canRecategorize(t: Pick<BankTxn, 'amount' | 'category' | 'detailed' | 'name'>) {
+  if (t.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT') return false;
+  if (t.detailed && OWN_MOVES.has(t.detailed)) return false;
+  return t.amount > 0 || bankCategoryFor(t) !== null;
+}
+
+/**
+ * Categories a person chose instead of the bank's: for every payment to a
+ * payee (by sourceKey), or for single transactions (by id). A single
+ * transaction's choice wins over its payee's.
+ */
+export type CategoryRules = {
+  payees: { key: string; name: string; category: string }[];
+  txns: { id: string; category: string }[];
+};
+export const noCategoryRules: CategoryRules = { payees: [], txns: [] };
+
+/** Marks each transaction with the category the person chose for it, if any. */
+export function applyCategoryRules<T extends BankTxn>(txns: T[], rules: CategoryRules): T[] {
+  if (!rules.payees.length && !rules.txns.length) return txns;
+  const payees = new Map(rules.payees.map((r) => [r.key, r.category]));
+  const one = new Map(rules.txns.map((r) => [r.id, r.category]));
+  return txns.map((t) => {
+    if (!canRecategorize(t)) return t;
+    const single = one.get(t.id);
+    if (single) return { ...t, chosen: single, chosenFor: 'one' as const };
+    const payee = payees.get(sourceKey(t));
+    return payee ? { ...t, chosen: payee, chosenFor: 'payee' as const } : t;
+  });
 }
 
 export type RecurringCost = {
@@ -341,7 +419,7 @@ export function otherIncome(txns: BankTxn[], today: string): IncomeSource[] {
   return groupIncome(txns, today, (t) => {
     if (isCashDeposit(t) || isPayDeposit(t)) return null;
     if (t.detailed === 'INCOME_INTEREST_EARNED' || OWN_MONEY.has(t.detailed ?? '')) return null;
-    const category = budgetCategoryFor(t);
+    const category = bankCategoryFor(t);
     if (category && category !== 'Other' && !paymentApp(t)) return null; // A refund
     return { kind: 'source', key: depositKey(t) };
   });
@@ -668,8 +746,11 @@ export function monthFlow(txns: BankTxn[]): MonthFlow {
   };
 }
 
-/** A budget line to compare spending against. */
-export type PlanLine = { id: string; name: string; group?: string | null };
+/**
+ * A budget line to compare spending against. `matches` lists the categories
+ * it counts, in place of the ones its name suggests.
+ */
+export type PlanLine = { id: string; name: string; group?: string | null; matches?: string[] };
 
 // Other names people give the budget categories the bank uses.
 const SYNONYMS: Record<string, string[]> = {
@@ -681,7 +762,8 @@ const SYNONYMS: Record<string, string[]> = {
   Health: ['medical', 'pharmacy', 'dental', 'fitness', 'gym', 'wellness'],
   'Personal care': ['personal', 'haircut', 'beauty', 'grooming'],
   Utilities: ['hydro', 'electric', 'electricity', 'water', 'power', 'heat', 'bills'],
-  'Internet and phone': ['internet', 'phone', 'mobile', 'cell', 'wireless', 'bills'],
+  Internet: ['internet', 'wifi', 'cable', 'bills'],
+  Phone: ['phone', 'phones', 'mobile', 'cell', 'cellphone', 'wireless', 'bills'],
   Rent: ['rent', 'housing'],
   Mortgage: ['mortgage', 'housing'],
   'Car payment': ['car', 'auto', 'vehicle'],
@@ -697,6 +779,62 @@ const SYNONYMS: Record<string, string[]> = {
 
 const words = (text: string) => ` ${nameKey(text).replace(/[^a-z0-9]+/g, ' ').trim()} `;
 const hasWord = (text: string, word: string) => word.trim().length > 2 && text.includes(` ${word.trim()} `);
+const named = (line: { name: string }, category: string) => {
+  const k = nameKey(category);
+  return nameKey(line.name) === k || nameKey(line.name) === 'other ' + k;
+};
+const similar = (line: { name: string }, category: string) =>
+  (SYNONYMS[category] ?? []).some((w) => words(line.name).includes(` ${w} `));
+
+/**
+ * The categories a line counts: the ones it was told to, or else the ones its
+ * name suggests ("Groceries" or "Food" for groceries). A line always counts
+ * the category it's named after. `extra` adds categories the person made up.
+ */
+export function lineCategories(line: Pick<PlanLine, 'name' | 'matches'>, extra: string[] = []) {
+  const all = [...new Map([...BUDGET_CATEGORIES, ...extra].map((c) => [nameKey(c), c])).values()];
+  if (line.matches) {
+    const chosen = new Set(line.matches.map(nameKey));
+    return all.filter((c) => chosen.has(nameKey(c)) || named(line, c));
+  }
+  return all.filter((c) => named(line, c) || similar(line, c));
+}
+
+/** How spending found its line, or the group it fell into. */
+export type Placement<L> = { line: L; how: 'chosen' | 'name' | 'similar' } | { group: string } | null;
+
+/**
+ * Where spending in a category goes among the lines, in order: a line told to
+ * count it, then a line named after it, then one with a similar name, then a
+ * group named after it (among `grouped`). Earlier lines win.
+ */
+export function lineForCategory<L extends PlanLine>(
+  category: string,
+  lines: L[],
+  grouped: PlanLine[] = lines,
+): Placement<L> {
+  const k = nameKey(category);
+  const chosen = lines.find((l) => l.matches?.some((m) => nameKey(m) === k));
+  if (chosen) return { line: chosen, how: 'chosen' };
+  const exact = lines.find((l) => named(l, category));
+  if (exact) return { line: exact, how: 'name' };
+  const like = lines.find((l) => !l.matches && similar(l, category));
+  if (like) return { line: like, how: 'similar' };
+  const near = (SYNONYMS[category] ?? []).map((w) => ` ${w} `);
+  const group = grouped.find(
+    (l) => l.group && (nameKey(l.group) === k || near.some((w) => words(l.group!).includes(w))),
+  );
+  return group?.group ? { group: group.group } : null;
+}
+
+/** A line named after the payee, like "Netflix". */
+export function lineForPayee<L extends PlanLine>(t: Pick<BankTxn, 'name' | 'merchant'>, lines: L[]) {
+  const payee = words(sourceName(t));
+  return lines.find((l) => {
+    const k = words(l.name);
+    return hasWord(payee, k) || hasWord(k, payee);
+  });
+}
 
 export type SpendingMatch = {
   /** Spending by budget line id. Refunds count against it. */
@@ -711,10 +849,10 @@ export type SpendingMatch = {
 
 /**
  * Sorts a month's spending into budget lines: first what the person logged
- * from the bank, then by payee name (a line called "Netflix"), then by the
- * bank's category (a line called "Groceries" or "Other groceries"), then by
- * similar names ("Food" for groceries), then by group. Money sent to other
- * people only counts when it matches a transfer to a household member.
+ * from the bank, then by payee name (a line called "Netflix"), then by
+ * category (see lineForCategory). Money sent to other people only counts
+ * when it matches a transfer to a household member, unless the person gave
+ * it a category.
  */
 export function matchSpending(
   flow: MonthFlow,
@@ -753,11 +891,7 @@ export function matchSpending(
       add(household, chosen, t);
       continue;
     }
-    const payee = words(sourceName(t));
-    const byName = all.find((l) => {
-      const k = words(l.name);
-      return hasWord(payee, k) || hasWord(k, payee);
-    });
+    const byName = lineForPayee(t, all);
     if (byName) {
       put(byName, t);
       continue;
@@ -775,26 +909,14 @@ export function matchSpending(
       }
     }
     const category = sent ? null : budgetCategoryFor(t);
-    if (category) {
-      const k = nameKey(category);
-      const exact = all.find((l) => nameKey(l.name) === k || nameKey(l.name) === 'other ' + k);
-      if (exact) {
-        put(exact, t);
-        continue;
-      }
-      const similar = (SYNONYMS[category] ?? []).map((w) => ` ${w} `);
-      const like = all.find((l) => similar.some((w) => words(l.name).includes(w)));
-      if (like) {
-        put(like, t);
-        continue;
-      }
-      const group = lines.find(
-        (l) => l.group && (nameKey(l.group) === k || similar.some((w) => words(l.group!).includes(w))),
-      );
-      if (group?.group) {
-        add(byGroup, group.group, t);
-        continue;
-      }
+    const place = category ? lineForCategory(category, all, lines) : null;
+    if (place && 'line' in place) {
+      put(place.line, t);
+      continue;
+    }
+    if (place) {
+      add(byGroup, place.group, t);
+      continue;
     }
     const line = unplanned.get(label) ?? { label, amount: 0, txns: [] };
     line.amount = round2(line.amount + t.amount);

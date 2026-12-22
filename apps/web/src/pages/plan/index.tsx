@@ -30,6 +30,7 @@ import { HouseholdShare, MoveToHousehold } from './household';
 import { HouseholdSummary, PersonalSummary } from './summary';
 import { PlanStart } from './start';
 import { IncomeEditor } from './income';
+import { CountsDialog } from './counts';
 
 export { bundle, toRows, type Draft } from './rows';
 
@@ -39,6 +40,8 @@ export function Plan({
   draft,
   onChange,
   openHousehold,
+  counting,
+  onCounting,
 }: {
   scope: BudgetScope;
   state: State;
@@ -46,6 +49,9 @@ export function Plan({
   onChange: (value?: Draft) => void;
   /** Switches to the household budget, from a personal budget's household share. */
   openHousehold: () => void;
+  /** The line whose counted categories are being chosen, if any. */
+  counting: string | null;
+  onCounting: (id: string | null) => void;
 }) {
   const save = useMutation(api.budgets.save);
   // Accounts a personal saving line can go into: anything but a card or loan.
@@ -107,6 +113,7 @@ export function Plan({
   const repeatNames = rows.filter((r) => repeats.has(r.id)).map((r) => r.name.trim());
   const invalid = rows.some((c) => !c.name.trim() || c.amount === null) || repeats.size > 0;
   const splittingRow = rows.find((r) => r.id === splitting);
+  const countingRow = rows.find((r) => r.id === counting);
   const movingRows = moving ? rows.filter((r) => moving.ids.includes(r.id)) : [];
 
   function change(value?: Draft) {
@@ -131,11 +138,12 @@ export function Plan({
     const ids = members.map((m) => m.person.userId as string);
     const budget: BudgetDoc = {
       income: isHousehold ? { source: 'tracked' } : income,
-      categories: rows.map(({ id, name, kind, amount, split, group, account }) => ({
+      categories: rows.map(({ id, name, kind, amount, split, group, account, matches }) => ({
         id,
         name: name.trim(),
         kind,
         amount: amount!,
+        ...(matches ? { matches } : {}),
         ...(group?.trim() ? { group: group.trim() } : {}),
         ...(!isHousehold && kind === 'saving' && account ? { account } : {}),
         // Drop anyone who left the household since the split was set.
@@ -176,6 +184,7 @@ export function Plan({
       onSplit={() => setSplitting(c.id)}
       toHousehold={!isHousehold && shared ? () => setMoving({ ids: [c.id] }) : undefined}
       onGroup={() => setGrouping({ name: c.group?.trim() ?? '', kind: c.kind, start: c.id })}
+      onCounts={() => onCounting(c.id)}
     />
   );
 
@@ -393,6 +402,20 @@ export function Plan({
             setMoving(null);
             // The saved budget updates on its own; an open draft drops the rows too.
             if (draft) replace(categories.filter((row) => !moving.ids.includes(row.id)));
+          }}
+        />
+      )}
+      {countingRow && (
+        <CountsDialog
+          row={countingRow}
+          rows={categories}
+          isHousehold={isHousehold}
+          onClose={() => onCounting(null)}
+          apply={(matches) => {
+            replace(
+              categories.map((row) => (row.id === countingRow.id ? { ...row, matches } : row)),
+            );
+            onCounting(null);
           }}
         />
       )}

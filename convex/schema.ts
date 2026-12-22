@@ -119,6 +119,10 @@ export const budgetCategory = v.object({
   group: v.optional(v.string()),
   // A personal saving line: the person's own bank account the money goes into.
   account: v.optional(v.id('bankAccounts')),
+  // The bank categories this line counts, like Internet but not Phone. Without
+  // it, the line counts the categories its name suggests. See lineCategories
+  // in packages/core/src/bank.ts.
+  matches: v.optional(v.array(v.string())),
 });
 const budgetOwner = v.union(v.id('users'), v.id('households'));
 
@@ -216,6 +220,9 @@ export default defineSchema({
     pay: v.boolean(),
     household: v.boolean(), // Share transfers to and from other members, to match them
     dismissed: v.optional(v.string()), // Sealed list of suggestions they hid
+    // Sealed CategoryRules (packages/core/src/bank.ts): the budget categories
+    // they chose for payees, like Costco as Groceries, and single transactions.
+    categories: v.optional(v.string()),
     // YYYY-MM-DD: deposits up to this day were checked against pay rules.
     // Later imports start a little before it. Cleared to check everything again.
     payScanned: v.optional(v.string()),

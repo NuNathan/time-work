@@ -83,6 +83,8 @@ export function Budget() {
   const { household, me } = useViewer();
   const [chosen, setScope] = useState<BudgetScope>('me');
   const [log, setLog] = useState(false);
+  // A line whose counted categories are being chosen, and whose budget it's in.
+  const [counting, setCounting] = useState<{ scope: BudgetScope; id: string } | null>(null);
   const scope = household ? chosen : 'me';
   const state = useBudget(scope);
   // Keep each owner's unfinished edits while looking at the spending log or another plan.
@@ -139,9 +141,16 @@ export function Budget() {
               shared={sharedItems.map((i) => ({
                 id: i.id,
                 name: i.name,
+                matches: i.matches,
                 mine: i.parts.get(me.id) ?? 0,
               }))}
               myShare={state.household?.myShare ?? 0}
+              onCounts={(id, shared) => {
+                const where = shared ? 'household' : 'me';
+                setScope(where);
+                setLog(false);
+                setCounting({ scope: where, id });
+              }}
             />
           )}
           <div hidden={log}>
@@ -170,6 +179,8 @@ export function Budget() {
                 draft={draft}
                 onChange={setDraft}
                 openHousehold={() => setScope('household')}
+                counting={counting?.scope === scope ? counting.id : null}
+                onCounting={(id) => setCounting(id ? { scope, id } : null)}
               />
             </fieldset>
           </div>

@@ -2,12 +2,16 @@ import { useMemo, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
 import {
+  budgetCategoryFor,
   cadenceLabel,
   coveredBy,
   detectRecurring,
   estimateBudget,
+  sourceKey,
+  sourceName,
   type BankTxn,
 } from '@timework/core/bank';
+import { CategoryChip } from '../category-pick';
 import { sharedDuplicates } from '@timework/core/budget';
 import { shiftDay, useBankOverview, useSpendingTransactions } from '../bank-data';
 import { newId, type BudgetScope, type BudgetState, type Category } from '../budget-data';
@@ -25,7 +29,8 @@ import type { Row } from './plan/rows';
 // Starting or filling in a budget from bank history. Nothing is saved until
 // the person adds a suggestion and saves the plan.
 
-const SHARED_BILLS = ['Rent', 'Mortgage', 'Utilities', 'Internet and phone'];
+// Phone plans are usually each person's own, so they aren't suggested here.
+const SHARED_BILLS = ['Rent', 'Mortgage', 'Utilities', 'Internet'];
 
 export function PlanFromBank({
   scope,
@@ -229,6 +234,7 @@ function StartFromBank({
   shared,
 }: Suggest & { txns: BankTxn[]; today: string; shared: Omit<Category, 'id'>[] }) {
   const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [opened, setOpened] = useState<string | null>(null);
   const sharedNames = shared.map((c) => c.name);
   // Same rule as the later suggestions: only a shared line with this name
   // hides it. A shared line for its category, like Entertainment, might
@@ -285,6 +291,7 @@ function StartFromBank({
   const total = chosen.reduce((sum, c) => sum + c.amount, 0);
   const pick = (key: string) => (e: ChangeEvent<HTMLInputElement>) =>
     setPicked({ ...picked, [key]: e.target.checked });
+  const payees = payeesByCategory(txns, today, own);
   return (
     <Panel title="Start from your bank" icon="bank" className="bank-suggest">
       <p className="muted">
@@ -323,17 +330,57 @@ function StartFromBank({
             {regular.length ? 'Everything else, by category' : 'By category'}
           </h3>
           <div className="list compact">
-            {rows.map((c) => (
-              <label key={c.name} className="bank-pick">
-                <input
-                  type="checkbox"
-                  checked={isPicked('c:' + c.name)}
-                  onChange={pick('c:' + c.name)}
-                />
-                <span className="grow">{c.name}</span>
-                <span className="num">{money(c.amount)}</span>
-              </label>
-            ))}
+            {rows.map((c) => {
+              const list = payees.get(c.name) ?? [];
+              const shown = opened === c.name;
+              return (
+                <div key={c.name} className="bank-pick-row">
+                  <div className="bank-pick-head">
+                    <label className="bank-pick grow">
+                      <input
+                        type="checkbox"
+                        checked={isPicked('c:' + c.name)}
+                        onChange={pick('c:' + c.name)}
+                      />
+                      <span className="grow">
+                        {c.name}
+                        {list.length > 0 && (
+                          <span className="muted small block">
+                            {list
+                              .slice(0, 3)
+                              .map((p) => p.name)
+                              .join(', ')}
+                            {list.length > 3 && ` and ${list.length - 3} more`}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                    {list.length > 0 && (
+                      <button
+                        type="button"
+                        className="link-button small"
+                        aria-expanded={shown}
+                        onClick={() => setOpened(shown ? null : c.name)}
+                      >
+                        {shown ? 'Hide payees' : 'Wrong category?'}
+                      </button>
+                    )}
+                    <span className="num">{money(c.amount)}</span>
+                  </div>
+                  {shown && (
+                    <div className="flow-txns bank-payees">
+                      {list.map((p) => (
+                        <div key={p.key}>
+                          <span className="grow">{p.name}</span>
+                          <span className="muted small num">{money(p.total)} in 90 days</span>
+                          <CategoryChip txn={p.txn} payeeOnly />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </>
       )}
@@ -354,6 +401,32 @@ function StartFromBank({
       </div>
     </Panel>
   );
+}
+
+/**
+ * Who the spending in each category went to over the last 90 days, biggest
+ * first, leaving out the regular payments that get their own line. Each comes
+ * with its latest payment, to change the payee's category from.
+ */
+function payeesByCategory(txns: BankTxn[], today: string, except: ReadonlySet<string>) {
+  const from = shiftDay(today, -90);
+  const by = new Map<string, Map<string, { key: string; name: string; total: number; txn: BankTxn }>>();
+  for (const t of txns) {
+    if (t.pending || t.day < from || t.day > today || t.amount <= 0) continue;
+    const category = budgetCategoryFor(t);
+    const key = sourceKey(t);
+    if (!category || except.has(key)) continue;
+    const payees = by.get(category) ?? new Map();
+    const seen = payees.get(key);
+    payees.set(key, {
+      key,
+      name: seen?.name ?? sourceName(t),
+      total: (seen?.total ?? 0) + t.amount,
+      txn: !seen || t.day > seen.txn.day ? t : seen.txn,
+    });
+    by.set(category, payees);
+  }
+  return new Map([...by].map(([c, list]) => [c, [...list.values()].sort((a, b) => b.total - a.total)]));
 }
 
 /** Regular payments from the bank that aren't in the plan yet. */

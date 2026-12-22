@@ -2,7 +2,14 @@ import { v, type Infer } from 'convex/values';
 import { env, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { blindIndex, open, seal } from '../packages/core/src/vault';
-import { spendingAccount, type BankTxn, type PayMatch } from '../packages/core/src/bank';
+import {
+  applyCategoryRules,
+  noCategoryRules,
+  spendingAccount,
+  type BankTxn,
+  type CategoryRules,
+  type PayMatch,
+} from '../packages/core/src/bank';
 
 // Sealing and reading bank data. Every sealed value is tied to its owner, so
 // a value moved to another person's row won't open. Access tokens are also
@@ -109,6 +116,17 @@ export async function settingsFor(ctx: QueryCtx, userId: Id<'users'>): Promise<S
   return row
     ? { balances: row.balances, transactions: row.transactions, pay: row.pay, household: row.household }
     : noSettings;
+}
+
+/** The budget categories a person chose in place of the bank's. */
+export async function categoryRulesFor(ctx: QueryCtx, userId: Id<'users'>): Promise<CategoryRules> {
+  const row = await settingsRow(ctx, userId);
+  return row?.categories ? openFor<CategoryRules>(userId, row.categories) : noCategoryRules;
+}
+
+/** Transactions with the categories their owner chose for them. */
+export async function withCategories(ctx: QueryCtx, userId: Id<'users'>, txns: BankTxn[]) {
+  return applyCategoryRules(txns, await categoryRulesFor(ctx, userId));
 }
 
 /** Opens transaction rows into the shape the bank calculations use. */

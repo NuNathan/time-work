@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
-import { spendingAccount } from '@timework/core/bank';
+import { budgetCategoryFor, canRecategorize, spendingAccount } from '@timework/core/bank';
+import { CategoryChip, CategoryRules } from '../category-pick';
 import {
   accountLabel,
   accountType,
@@ -610,67 +611,75 @@ function Transactions({
     return !a || spendingAccount(a.type);
   });
   return (
-    <Panel title={<>Last {days} days</>} note="Bank and credit card accounts">
-      {!shown.length ? (
-        <p className="muted">
-          No transactions yet. Right after connecting, the bank can take a few minutes to send them.
-        </p>
-      ) : (
-        <div className="txn-days">
-          {byDay(shown).map(([day, list]) => {
-            const out = list.reduce((a, t) => a + Math.max(0, t.amount), 0);
-            return (
-              <section key={day} className="txn-day" aria-label={dayLabel(day)}>
-                <h3 className="txn-day-head">
-                  <span>
-                    {day === today
-                      ? 'Today'
-                      : day === shiftDay(today, -1)
-                        ? 'Yesterday'
-                        : dayLabel(day)}
-                  </span>
-                  {out > 0 && <span className="num">{moneyExact(out)} out</span>}
-                </h3>
-                <div className="list bank-txns">
-                  {list.map((t) => {
-                    const name = t.merchant ?? t.name;
-                    return (
-                      <div key={t.id}>
-                        <span
-                          className="txn-badge"
-                          style={badgeColor(t.category)}
-                          aria-hidden="true"
-                        >
-                          {name.trim().charAt(0).toUpperCase()}
-                        </span>
-                        <span className="grow">
-                          <b>{name}</b>
-                          {t.pending && <span className="pill">Pending</span>}
-                          <span className="muted small block">
-                            {categoryLabel(t.category)} ·{' '}
-                            {names.get(t.accountId)
-                              ? accountLabel(names.get(t.accountId)!)
-                              : 'Account'}
+    <>
+      <CategoryRules />
+      <Panel title={<>Last {days} days</>} note="Bank and credit card accounts">
+        {!shown.length ? (
+          <p className="muted">
+            No transactions yet. Right after connecting, the bank can take a few minutes to send them.
+          </p>
+        ) : (
+          <div className="txn-days">
+            {byDay(shown).map(([day, list]) => {
+              const out = list.reduce((a, t) => a + Math.max(0, t.amount), 0);
+              return (
+                <section key={day} className="txn-day" aria-label={dayLabel(day)}>
+                  <h3 className="txn-day-head">
+                    <span>
+                      {day === today
+                        ? 'Today'
+                        : day === shiftDay(today, -1)
+                          ? 'Yesterday'
+                          : dayLabel(day)}
+                    </span>
+                    {out > 0 && <span className="num">{moneyExact(out)} out</span>}
+                  </h3>
+                  <div className="list bank-txns">
+                    {list.map((t) => {
+                      const name = t.merchant ?? t.name;
+                      return (
+                        <div key={t.id}>
+                          <span
+                            className="txn-badge"
+                            style={badgeColor(budgetCategoryFor(t) ?? t.category)}
+                            aria-hidden="true"
+                          >
+                            {name.trim().charAt(0).toUpperCase()}
                           </span>
-                        </span>
-                        <span className={'num txn-amount' + (t.amount < 0 ? ' in' : '')}>
-                          {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-      {days < 360 && (
-        <button className="button quiet small" onClick={() => setDays(days < 90 ? 90 : 365)}>
-          Show {days < 90 ? '90 days' : 'the past year'}
-        </button>
-      )}
-    </Panel>
+                          <span className="grow">
+                            <b>{name}</b>
+                            {t.pending && <span className="pill">Pending</span>}
+                            <span className="muted small block">
+                              {canRecategorize(t) ? (
+                                <CategoryChip txn={t} />
+                              ) : (
+                                categoryLabel(t.category)
+                              )}{' '}
+                              ·{' '}
+                              {names.get(t.accountId)
+                                ? accountLabel(names.get(t.accountId)!)
+                                : 'Account'}
+                            </span>
+                          </span>
+                          <span className={'num txn-amount' + (t.amount < 0 ? ' in' : '')}>
+                            {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+        {days < 360 && (
+          <button className="button quiet small" onClick={() => setDays(days < 90 ? 90 : 365)}>
+            Show {days < 90 ? '90 days' : 'the past year'}
+          </button>
+        )}
+      </Panel>
+    </>
   );
 }
 

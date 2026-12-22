@@ -5,7 +5,9 @@ import { env, mutation, query, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { DAY, firstNameOf, membership, listMembers, requireUser } from './access';
 import {
+  categoryRulesFor,
   openFor,
+  openTransactions,
   payRuleData,
   sealFor,
   settingsFor,
@@ -17,12 +19,18 @@ import {
   type Balance,
   type Institution,
   type PayRuleData,
+  withCategories,
 } from './bankData';
 import { findRecord, writeRecord } from './records';
 import { deleteImports, redoEntries, rescanPay, saveSettings } from './bankStore';
 import {
+  bankCategoryFor,
+  canRecategorize,
   detectRecurring,
   isPersonTransfer,
+  sourceKey,
+  sourceName,
+  type CategoryRules,
   matchTransfers,
   regularTransfers,
   type BankTxn,
@@ -159,6 +167,8 @@ const txnValidator = v.object({
   detailed: v.union(v.string(), v.null()),
   channel: v.union(v.string(), v.null()),
   pending: v.boolean(),
+  chosen: v.optional(v.string()),
+  chosenFor: v.optional(v.union(v.literal('payee'), v.literal('one'))),
 });
 
 /** The person's transactions from one day to another, inclusive, newest first. */
@@ -172,7 +182,95 @@ export const transactions = query({
     if (Date.parse(to) - Date.parse(from) > 400 * 86400000)
       throw new ConvexError('Ask for at most 400 days at a time.');
     if (!(await settingsFor(ctx, userId)).transactions) return [];
-    return (await transactionsBetween(ctx, userId, from, to)).reverse();
+    const txns = await transactionsBetween(ctx, userId, from, to);
+    return (await withCategories(ctx, userId, txns)).reverse();
+  },
+});
+
+// How many category choices a person can keep. The oldest single-transaction
+// choices make way for new ones.
+const MAX_PAYEE_RULES = 500;
+const MAX_TXN_RULES = 2000;
+const MAX_CATEGORY = 40;
+
+/** The payees the person put in a category of their own choosing. */
+export const categoryRules = query({
+  args: {},
+  returns: v.object({
+    payees: v.array(v.object({ key: v.string(), name: v.string(), category: v.string() })),
+    single: v.number(), // Transactions given a category on their own
+  }),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return { payees: [], single: 0 };
+    const rules = await categoryRulesFor(ctx, userId);
+    return { payees: rules.payees, single: rules.txns.length };
+  },
+});
+
+/**
+ * Puts a transaction in a budget category, or back in the bank's with
+ * `category: null`. With `payee`, every payment to the same place goes there
+ * too, past and future, like Costco as Groceries; a single transaction's own
+ * choice still wins over its payee's.
+ */
+export const chooseCategory = mutation({
+  args: { txn: v.string(), category: v.union(v.string(), v.null()), payee: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireUser(ctx);
+    const row = await ctx.db
+      .query('bankTransactions')
+      .withIndex('by_user_key', (q) => q.eq('userId', userId).eq('key', args.txn))
+      .unique();
+    const settings = await settingsRow(ctx, userId);
+    if (!row || !settings) throw new ConvexError('That transaction is gone.');
+    const [txn] = await openTransactions(userId, [row]);
+    if (!canRecategorize(txn)) throw new ConvexError('Only spending can go in a budget category.');
+    const category = args.category?.trim().replace(/\s+/g, ' ') || null;
+    if (category && category.length > MAX_CATEGORY)
+      throw new ConvexError(`Give the category a name of up to ${MAX_CATEGORY} characters.`);
+    // Choosing what the bank already says is the same as no choice.
+    const own = category && category !== bankCategoryFor(txn) ? category : null;
+    const rules = await categoryRulesFor(ctx, userId);
+    const key = sourceKey(txn);
+    const next: CategoryRules = {
+      // This transaction follows its payee from now on, or its new category.
+      txns: rules.txns.filter((r) => r.id !== txn.id),
+      payees: rules.payees,
+    };
+    if (args.payee) {
+      next.payees = rules.payees.filter((r) => r.key !== key);
+      if (own) next.payees.push({ key, name: sourceName(txn).slice(0, 80), category: own });
+      if (next.payees.length > MAX_PAYEE_RULES)
+        throw new ConvexError(`You can choose categories for up to ${MAX_PAYEE_RULES} payees.`);
+    } else {
+      const payee = rules.payees.find((r) => r.key === key)?.category ?? null;
+      // A single choice is only needed where it differs from the payee's.
+      const wanted = category ?? bankCategoryFor(txn);
+      if (wanted && (payee ? wanted !== payee : own))
+        next.txns = [...next.txns, { id: txn.id, category: wanted }].slice(-MAX_TXN_RULES);
+    }
+    await ctx.db.patch('bankSettings', settings._id, { categories: await sealFor(userId, next) });
+    return null;
+  },
+});
+
+/** Forgets a payee's category, or every single-transaction choice with `single`. */
+export const forgetCategory = mutation({
+  args: { payee: v.optional(v.string()), single: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireUser(ctx);
+    const settings = await settingsRow(ctx, userId);
+    if (!settings?.categories) return null;
+    const rules = await categoryRulesFor(ctx, userId);
+    const next: CategoryRules = {
+      payees: rules.payees.filter((r) => r.key !== args.payee),
+      txns: args.single ? [] : rules.txns,
+    };
+    await ctx.db.patch('bankSettings', settings._id, { categories: await sealFor(userId, next) });
+    return null;
   },
 });
 
@@ -325,7 +423,8 @@ export const removePayRule = mutation({
   },
 });
 
-const SHARED_BILLS = ['Rent', 'Mortgage', 'Utilities', 'Internet and phone'];
+// Phone plans are usually each person's own, so they aren't suggested here.
+const SHARED_BILLS = ['Rent', 'Mortgage', 'Utilities', 'Internet'];
 
 /**
  * Money household members sent each other, found by matching one member's
@@ -382,9 +481,13 @@ export const householdTransfers = query({
     const byMember = new Map<Id<'users'>, BankTxn[]>();
     const candidates: MemberTxn[] = [];
     for (const m of members.filter((m) => m.sharing)) {
-      const txns = await transactionsBetween(ctx, m.userId, shiftDay(from, -5), shiftDay(to, 5), {
-        spendingOnly: true,
-      });
+      const txns = await withCategories(
+        ctx,
+        m.userId,
+        await transactionsBetween(ctx, m.userId, shiftDay(from, -5), shiftDay(to, 5), {
+          spendingOnly: true,
+        }),
+      );
       byMember.set(m.userId, txns);
       const firstName = await firstNameOf(ctx, m.userId, '');
       for (const txn of txns)

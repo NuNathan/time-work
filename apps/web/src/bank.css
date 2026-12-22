@@ -1370,3 +1370,145 @@
   border-radius: 99px;
   background: linear-gradient(90deg, #f3d3a6, #9b2c47);
 }
+
+/* Choosing a transaction's budget category */
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 1px 6px 1px 8px;
+  border: 1px dashed var(--edge);
+  border-radius: 99px;
+  background: var(--paper);
+  color: var(--slate);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.category-chip:hover {
+  border-style: solid;
+  border-color: var(--violet);
+  color: var(--violet-deep);
+}
+.category-chip.chosen {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--soft);
+  color: var(--violet-deep);
+}
+.flow-txns .category-chip {
+  align-self: center;
+}
+.category-dialog {
+  max-height: calc(100vh - 90px);
+  overflow: auto;
+}
+.category-txn {
+  margin: -6px 0 0;
+}
+.category-search {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-field);
+  background: var(--paper);
+}
+.category-options {
+  display: grid;
+  gap: 2px;
+  max-height: 340px;
+  overflow: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.category-options .bank-group-title {
+  margin: 10px 0 4px;
+}
+.category-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.category-option:hover:not(:disabled) {
+  background: var(--canvas);
+}
+.category-option.selected {
+  background: var(--soft);
+  font-weight: 700;
+}
+.category-option.new {
+  color: var(--violet-deep);
+}
+.category-check {
+  display: inline-flex;
+  width: 16px;
+  color: var(--violet);
+}
+.category-where {
+  color: var(--slate);
+  text-align: right;
+}
+.category-where.shared {
+  color: var(--violet-deep);
+  font-weight: 600;
+}
+.category-rules {
+  padding-block: 6px;
+  margin-bottom: 16px;
+}
+.category-rules .list .pill {
+  white-space: nowrap;
+}
+.vs-counts {
+  margin: 0;
+  padding: 2px 16px 6px 38px;
+}
+.plan-row-counts {
+  grid-column: 1 / -1;
+  margin-top: -6px;
+}
+.list > .bank-pick-row {
+  display: grid;
+  align-items: stretch;
+  gap: 4px;
+}
+.bank-pick-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bank-pick-head .bank-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bank-payees {
+  padding: 4px 0 4px 28px;
+}
+@media (max-width: 720px) {
+  .category-option {
+    flex-wrap: wrap;
+  }
+  .category-where {
+    flex-basis: 100%;
+    padding-left: 24px;
+    text-align: left;
+  }
+  .flow-txns > div {
+    flex-wrap: wrap;
+  }
+}

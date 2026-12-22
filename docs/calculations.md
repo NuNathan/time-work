@@ -228,6 +228,17 @@ the yearly totals match Analysis in the app.
   with their part of it under each item's split. Spending on a removed item
   is shared evenly. The suggested payments are the fewest that even things out.
   Logic in [budget.ts](../packages/core/src/budget.ts).
+- **Bank spending against the budget** sorts each transaction into a line:
+  first one logged from the bank, then a line named after the payee
+  ("Netflix"), then by category. The category is the one the person chose
+  for that transaction or for every payment to its payee (Costco as
+  Groceries), or else the bank's. A category goes to a line told to count it,
+  then a line named after it ("Groceries" or "Other groceries"), then one with
+  a similar name ("Food"), then a group. A line counts what its name suggests
+  until someone chooses its categories: a shared "Internet and phone" can
+  count only Internet, so each person's phone stays in their own budget.
+  Choices are sealed like other bank data. Logic in `matchSpending` and
+  `lineForCategory` in [bank.ts](../packages/core/src/bank.ts).
 - **Money flow** draws the budget: gross pay, then taxes and take-home pay,
   then each category and whatever isn't planned yet. A personal flow shows the
   household share as one stream. The household flow combines members' pay. Percentages are shares of

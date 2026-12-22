@@ -108,6 +108,7 @@ export function MoveToHousehold({
           name: r.name.trim(),
           amount: r.amount!,
           kind: r.kind,
+          ...(r.matches ? { matches: r.matches } : {}),
         })),
         ...(group ? { group } : {}),
       });

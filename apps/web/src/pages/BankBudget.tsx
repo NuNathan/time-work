@@ -22,6 +22,8 @@ import { PaceBar, paceScale } from '../charts';
 import { ErrorText, Icon, Stat, Tabs } from '../ui';
 import { useViewer } from '../viewer';
 import { bundle } from './plan';
+import { countsSummary } from './plan/counts';
+import { CategoryChip, CategoryRules, useOwnCategories } from '../category-pick';
 
 // Where the bank meets the budget: starting a budget from past spending,
 // regular costs that aren't in the plan yet, shared bills found from
@@ -103,7 +105,9 @@ export function BankSpending({
                 <span className="muted small num bank-day">{dayLabel(t.day)}</span>
                 <span className="grow">
                   <b>{sourceName(t)}</b>
-                  <span className="muted small block">{budgetCategoryFor(t)}</span>
+                  <span className="small block">
+                    <CategoryChip txn={t} />
+                  </span>
                 </span>
                 <span className="num">{moneyExact(t.amount)}</span>
                 <select
@@ -172,6 +176,8 @@ type Row = {
   txns: BankTxn[];
   children?: Row[];
   note?: string;
+  /** The budget line it shows, to change what counts toward it. */
+  line?: { id: string; name: string; matches?: string[]; shared: boolean };
 };
 const spentOf = (txns: BankTxn[]) => Math.round(txns.reduce((a, t) => a + t.amount, 0) * 100) / 100;
 
@@ -240,7 +246,7 @@ function savedRows(
  */
 export function useMonthVsBudget(
   categories: Category[],
-  shared: { id: string; name: string; mine: number }[],
+  shared: SharedLine[],
   myShare: number,
 ) {
   const overview = useBankOverview();
@@ -272,18 +278,26 @@ export function useMonthVsBudget(
     // How far through the month today is, for the pace marker.
     const pace = Math.min(1, Number(today.slice(8, 10)) / daysIn(month));
     const rows: Row[] = bundle(spending).map((b) => {
+      const own = (c: Category) => ({
+        id: c.id,
+        name: c.name,
+        matches: c.matches,
+        shared: false,
+      });
       if ('row' in b)
         return {
           key: b.row.id,
           name: b.row.name,
           planned: b.row.amount,
           txns: match.byLine.get(b.row.id) ?? [],
+          line: own(b.row),
         };
       const children: Row[] = b.rows.map((c) => ({
         key: c.id,
         name: c.name,
         planned: c.amount,
         txns: match.byLine.get(c.id) ?? [],
+        line: own(c),
       }));
       const loose = match.byGroup.get(b.name) ?? [];
       if (loose.length)
@@ -304,6 +318,7 @@ export function useMonthVsBudget(
           name: l.name,
           planned: l.mine,
           txns: match.household.get(l.id) ?? [],
+          line: { id: l.id, name: l.name, matches: l.matches, shared: true },
         }))
         .filter((c) => c.planned > 0 || c.txns.length);
       const sentTxns = match.household.get('sent') ?? [];
@@ -365,8 +380,8 @@ export function useMonthVsBudget(
  */
 const times = (ratio: number) => (ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)) + '×';
 
-/** A line's bank transactions, newest first. */
-function TxnList({ txns: list }: { txns: BankTxn[] }) {
+/** A line's bank transactions, newest first, with each one's category to change. */
+function TxnList({ txns: list, editable = false }: { txns: BankTxn[]; editable?: boolean }) {
   return (
     <div className="flow-txns">
       {[...list]
@@ -378,6 +393,7 @@ function TxnList({ txns: list }: { txns: BankTxn[] }) {
               {sourceName(t)}
               {t.pending && <span className="muted small"> · pending</span>}
             </span>
+            {editable && <CategoryChip txn={t} />}
             <span className={'num' + (t.amount < 0 ? ' good' : '')}>
               {t.amount < 0 ? '+' + moneyExact(-t.amount) : moneyExact(t.amount)}
             </span>
@@ -395,6 +411,7 @@ function BudgetLine({
   scale,
   open,
   toggle,
+  onCounts,
 }: {
   row: Row;
   child?: boolean;
@@ -402,7 +419,9 @@ function BudgetLine({
   scale: number;
   open: ReadonlySet<string>;
   toggle: (key: string) => void;
+  onCounts?: (id: string, shared: boolean) => void;
 }) {
+  const own = useOwnCategories();
   const used = spentOf(r.txns);
   const rest = r.planned - used;
   const over = rest < -0.005;
@@ -424,7 +443,7 @@ function BudgetLine({
         type="button"
         className="vs-line"
         aria-expanded={expanded}
-        disabled={!r.txns.length && !r.children}
+        disabled={!r.txns.length && !r.children && !r.line}
         onClick={() => toggle(r.key)}
       >
         <span className="vs-name">
@@ -468,11 +487,29 @@ function BudgetLine({
                 scale={scale}
                 open={open}
                 toggle={toggle}
+                onCounts={onCounts}
               />
             ))}
           </div>
         ) : (
-          <TxnList txns={r.txns} />
+          <>
+            {r.line && onCounts && (
+              <p className="vs-counts small">
+                <span className="muted">
+                  Counts {countsSummary(r.line, own)} from the bank
+                  {r.line.shared ? ', for everyone in the household' : ''}.
+                </span>{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => onCounts(r.line!.id, r.line!.shared)}
+                >
+                  Change what counts
+                </button>
+              </p>
+            )}
+            <TxnList txns={r.txns} editable />
+          </>
         ))}
     </div>
   );
@@ -571,7 +608,7 @@ function FlowList({
                   {moneyExact(Math.abs(l.amount))}
                 </span>
               </button>
-              {expanded && <TxnList txns={l.txns} />}
+              {expanded && <TxnList txns={l.txns} editable={side === 'out'} />}
             </div>
           );
         })}
@@ -580,14 +617,20 @@ function FlowList({
   );
 }
 
+/** A household line, with the person's part of it. */
+type SharedLine = { id: string; name: string; matches?: string[]; mine: number };
+
 export function MonthSoFar({
   categories,
   shared,
   myShare,
+  onCounts,
 }: {
   categories: Category[];
-  shared: { id: string; name: string; mine: number }[];
+  shared: SharedLine[];
   myShare: number;
+  /** Opens the plan to choose what counts toward a line. */
+  onCounts: (id: string, shared: boolean) => void;
 }) {
   const data = useMonthVsBudget(categories, shared, myShare);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -717,6 +760,7 @@ export function MonthSoFar({
                       scale={scale}
                       open={open}
                       toggle={toggle}
+                      onCounts={onCounts}
                     />
                   ))}
                 </div>
@@ -746,9 +790,12 @@ export function MonthSoFar({
               )}
               <p className="muted small">
                 Spending is matched to a line by what you logged from the bank, then by payee (a
-                line named “Netflix”), then by kind of spending (“Groceries” or a similar name like
-                “Food”), then by group. Refunds count against their line.
+                line named “Netflix”), then by category (“Groceries” or a similar name like
+                “Food”), then by group. Refunds count against their line. Open a line and choose a
+                transaction’s category to move it, like Costco to Groceries, or change what a line
+                counts.
               </p>
+              <CategoryRules />
             </>
           ) : (
             <>

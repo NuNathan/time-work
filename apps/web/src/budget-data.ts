@@ -151,7 +151,7 @@ const household: Typical = [
   ['Rent or mortgage', 0.28, 'spending'],
   ['Groceries', 0.1, 'spending'],
   ['Utilities', 0.04, 'spending'],
-  ['Internet and phone', 0.02, 'spending'],
+  ['Internet', 0.015, 'spending'],
   ['Home insurance', 0.01, 'spending'],
   ['Household supplies', 0.02, 'spending'],
   ['Shared emergency fund', 0.05, 'saving'],
