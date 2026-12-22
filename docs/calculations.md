@@ -29,7 +29,9 @@ Use **Add pay** for a dated payment without hours. Choose **Tips**,
 **Salary**, **Bonus** or **Other**, and whether the amount is **Before tax** or
 **After tax**. It starts at the workplace's setting, and each entry can differ,
 so a workplace can have take-home paycheques and before-tax cash tips. After-tax
-pay counts as income but is left out of the tax estimate. An entry stores its
+pay counts as income. The tax estimate adds an estimate of the tax that likely
+came off it, so the total covers all your pay, and shows what's still owed
+separately (see [Analysis](#analysis)). An entry stores its
 own setting only when it differs from the workplace (or came from a bank
 deposit); otherwise it follows the workplace. For a salaried job, enter each
 paycheque once. If you also want hours for that
@@ -158,6 +160,23 @@ can differ. A year without its own tables uses the closest year's: 2027
 onward uses 2026 rates, and work before 2025 uses 2025 rates. The Taxes page
 and the phone's Analysis say when that happens. Add a year's tables to
 `tax-brackets.json` when the CRA publishes them.
+
+Take-home pay is recorded after tax, so Timework estimates the tax that likely
+came off it. For each year, it finds the pay before tax that would leave that
+take-home amount, treating it as the year's only income the way payroll
+withholds. Take-home pay from jobs exempt from EI, or from self-employment, uses
+those rules. The full estimate then taxes that pay before tax together with pay
+recorded before tax, so the brackets see everything earned. Every screen shows
+this one total. Of it:
+
+- **Already taken off** is the estimate for take-home pay alone.
+- **Owed** is the rest, from pay recorded before tax. The Taxes page shows it
+  in red, and it's what to set aside.
+
+Take-home is the income as logged less what's owed. Income itself isn't raised.
+Only the Taxes breakdown, the Budget's gross pay and the money flow add the
+estimate back, to show pay before tax. A pay stub or T4 shows what was actually
+taken off.
 
 [Annual tables](../packages/core/src/tax-brackets.json) use the CRA's
 [2025 rates](https://www.canada.ca/en/revenue-agency/services/tax/individuals/tax-rates-brackets/last-year.html)

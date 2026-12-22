@@ -20,7 +20,10 @@ export type MemberIncome = {
   person: Person;
   source: Income['source'];
   gross: number;
+  /** Tax owed on pay recorded before tax. It comes out of gross. */
   taxes: number;
+  /** Estimated tax already taken off take-home pay, before it was logged. */
+  takenOff: number;
   net: number;
 };
 
@@ -40,11 +43,17 @@ function useTrackedIncomes(people: Person[]) {
   const first = shiftMonth(thisMonth, -MONTHS);
   const last = shiftMonth(thisMonth, -1);
   const year = new Date(viewer.now).getFullYear();
-  const each = new Map<string, { gross: number; taxes: number }>();
+  // taxes is what's owed on pay recorded before tax, so it comes out of gross.
+  // takenOff is the estimated tax already taken off take-home pay.
+  const each = new Map<string, { gross: number; taxes: number; takenOff: number }>();
   for (const p of ledgers) {
     const lines = inRange(p.lines, first + '-01', last + '-31');
     const { gross: yearly, tax } = taxOn(lines, year, 12 / MONTHS, p.person.province);
-    each.set(p.person.userId, { gross: yearly / 12, taxes: (tax?.totalTax ?? 0) / 12 });
+    each.set(p.person.userId, {
+      gross: yearly / 12,
+      taxes: (tax?.owed ?? 0) / 12,
+      takenOff: (tax?.takenOff ?? 0) / 12,
+    });
   }
   return { loaded, each, basis: `Average of ${monthLong(first)} to ${monthLong(last)}` };
 }
@@ -77,11 +86,19 @@ export function useBudget(scope: BudgetScope) {
     const income: Income =
       (person.isMe ? mine?.income : saved?.find((s) => s.userId === person.userId)?.income) ??
       ({ source: 'tracked' } as const);
-    const t = tracked.each.get(person.userId) ?? { gross: 0, taxes: 0 };
+    const t = tracked.each.get(person.userId) ?? { gross: 0, taxes: 0, takenOff: 0 };
     const { gross, taxes } = income.source === 'manual' ? income : t;
-    return { person, source: income.source, gross, taxes, net: Math.max(0, gross - taxes) };
+    const takenOff = income.source === 'manual' ? 0 : t.takenOff;
+    return {
+      person,
+      source: income.source,
+      gross,
+      taxes,
+      takenOff,
+      net: Math.max(0, gross - taxes),
+    };
   });
-  const sum = (key: 'gross' | 'taxes') => incomes.reduce((a, m) => a + m[key], 0);
+  const sum = (key: 'gross' | 'taxes' | 'takenOff') => incomes.reduce((a, m) => a + m[key], 0);
   const myIncome = incomes[0];
 
   const items = shareItems(shared?.categories ?? [], incomes);
@@ -91,6 +108,7 @@ export function useBudget(scope: BudgetScope) {
 
   const gross = scope === 'household' ? sum('gross') : myIncome.gross;
   const taxes = scope === 'household' ? sum('taxes') : myIncome.taxes;
+  const takenOff = scope === 'household' ? sum('takenOff') : myIncome.takenOff;
   return {
     loading:
       mine === undefined ||
@@ -101,10 +119,11 @@ export function useBudget(scope: BudgetScope) {
     tracked: {
       loaded: tracked.loaded,
       basis: tracked.basis,
-      ...(tracked.each.get(me.id) ?? { gross: 0, taxes: 0 }),
+      ...(tracked.each.get(me.id) ?? { gross: 0, taxes: 0, takenOff: 0 }),
     },
     gross,
     taxes,
+    takenOff,
     net: Math.max(0, gross - taxes),
     /** Null when the person isn't in a household. */
     household: inHousehold

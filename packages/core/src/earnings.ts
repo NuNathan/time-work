@@ -13,6 +13,8 @@ export function annualIncome() {
   const noEiTips = new Map<number, number>();
   // Pay already after tax: counted as income, left out of the tax estimate.
   const takeHome = new Map<number, number>();
+  const takeHomeNoEi = new Map<number, number>();
+  const takeHomeSelf = new Map<number, number>();
   function add(
     year: number,
     amount: number,
@@ -23,14 +25,21 @@ export function annualIncome() {
     if (!amount) return;
     const increase = (m: Map<number, number>) => m.set(year, (m.get(year) ?? 0) + amount);
     increase(income);
-    if (afterTax) increase(takeHome);
-    else if (employment === 'self') increase(self);
+    if (afterTax) {
+      increase(takeHome);
+      if (employment === 'self') increase(takeHomeSelf);
+      else if (employment === 'noEi') increase(takeHomeNoEi);
+    } else if (employment === 'self') increase(self);
     else if (direct) {
       increase(directTips);
       if (employment === 'noEi') increase(noEiTips);
     } else if (employment === 'noEi') increase(noEi);
   }
-  return { add, income, split: { self, directTips, noEi, noEiTips, takeHome } };
+  return {
+    add,
+    income,
+    split: { self, directTips, noEi, noEiTips, takeHome, takeHomeNoEi, takeHomeSelf },
+  };
 }
 
 export function calcEarnings(

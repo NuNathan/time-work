@@ -1,6 +1,6 @@
 import type { Province } from '@timework/core/profile';
 import { annual, type Line } from '@timework/core/ledger';
-import { estimateTaxes } from '@timework/core/taxes';
+import { taxWithTakeHome } from '@timework/core/taxes';
 import type { PersonLines } from './data';
 import { dayOf, monthOf, shiftMonth } from './format';
 
@@ -77,8 +77,9 @@ export function taxOn(lines: Line[], year: number | null, factor = 1, province: 
     self: all(a.self),
     noEi: all(a.noEi) + all(a.noEiTips),
     takeHome: all(a.takeHome),
+    // The full estimate, with what likely came off take-home pay and what's owed.
     tax: gross
-      ? estimateTaxes(
+      ? taxWithTakeHome(
           amounts(a.income),
           {
             directTips: amounts(a.directTips),
@@ -86,6 +87,8 @@ export function taxOn(lines: Line[], year: number | null, factor = 1, province: 
             noEi: amounts(a.noEi),
             noEiTips: amounts(a.noEiTips),
             takeHome: amounts(a.takeHome),
+            takeHomeNoEi: amounts(a.takeHomeNoEi),
+            takeHomeSelf: amounts(a.takeHomeSelf),
           },
           province,
         )
@@ -96,13 +99,15 @@ export function taxOn(lines: Line[], year: number | null, factor = 1, province: 
 // Each person's selected lines are taxed separately. An unsupported year
 // should leave the estimate unavailable for the whole selection.
 export function householdTax(people: PersonLines[]) {
-  let tax = 0;
+  const sum = { total: 0, takenOff: 0, owed: 0 };
   for (const p of people) {
     const estimate = taxOn(p.lines, null, 1, p.person.province);
     if (estimate.gross && !estimate.tax) return null;
-    tax += estimate.tax?.totalTax ?? 0;
+    sum.total += estimate.tax?.totalTax ?? 0;
+    sum.takenOff += estimate.tax?.takenOff ?? 0;
+    sum.owed += estimate.tax?.owed ?? 0;
   }
-  return tax;
+  return sum;
 }
 
 /** Share of a calendar year that has passed. */

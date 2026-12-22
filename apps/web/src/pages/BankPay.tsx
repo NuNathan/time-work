@@ -483,7 +483,7 @@ function RuleDialog({
                   <span className="muted small block">
                     {grossed
                       ? 'Timework works out the pay before tax, so after the estimated tax your take-home matches the deposit.'
-                      : 'Added as take-home pay: it counts as income but stays out of the tax estimate, so it isn’t taxed twice.'}
+                      : 'Added as take-home pay: it counts as income, and its tax is estimated as already taken off, so it isn’t owed again.'}
                   </span>
                 </span>
               </label>

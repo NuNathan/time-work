@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useBudget, type BudgetScope } from '../budget-data';
 import { MoneyFlow } from '../sankey';
 import { Empty, PageHead, Tabs } from '../ui';
+import { money } from '../format';
 import { useViewer } from '../viewer';
 import { BudgetScopeTabs } from './Budget';
 
@@ -52,15 +53,24 @@ export function Flow() {
           </a>
         </Empty>
       ) : (
-        <MoneyFlow
-          title={`${owner} ${span === 'year' ? 'yearly' : 'monthly'} money flow`}
-          flow={{
-            gross: state.gross * k,
-            taxes: state.taxes * k,
-            categories: categories.map((c) => ({ ...c, amount: c.amount * k })),
-            leftLabel: scope === 'household' ? 'Left for personal budgets' : undefined,
-          }}
-        />
+        <>
+          <MoneyFlow
+            title={`${owner} ${span === 'year' ? 'yearly' : 'monthly'} money flow`}
+            flow={{
+              // Take-home pay arrived after tax, so its estimated tax is added back.
+              gross: (state.gross + state.takenOff) * k,
+              taxes: (state.taxes + state.takenOff) * k,
+              categories: categories.map((c) => ({ ...c, amount: c.amount * k })),
+              leftLabel: scope === 'household' ? 'Left for personal budgets' : undefined,
+            }}
+          />
+          {state.takenOff > 0 && (
+            <p className="muted small">
+              Gross pay and taxes include about {money(state.takenOff * k)} likely taken off
+              take-home pay before it reached you. It’s an estimate.
+            </p>
+          )}
+        </>
       )}
     </div>
   );

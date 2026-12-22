@@ -227,7 +227,8 @@ function PayStub({
   title: string;
   who?: string;
   sum: Totals;
-  tax: number | null;
+  /** The whole estimate, the part likely taken off take-home pay, and the rest. */
+  tax: { total: number; takenOff: number; owed: number } | null;
   average: string;
   /** Some pay has no hours, like a salary, so the average leaves it out. */
   hoursOnlySome: boolean;
@@ -246,12 +247,31 @@ function PayStub({
         </div>
         {tax !== null && (
           <>
-            <StubLine label="Estimated tax and deductions" op="−">
-              {money(tax)}
-            </StubLine>
-            <StubLine label="Take-home" op="=">
-              {money(sum.earnings - tax)}
-            </StubLine>
+            <div className="stub-line">
+              <span className="label">Estimated tax and deductions</span>
+              <span className="value num">
+                {!tax.takenOff && <span className="op">−</span>}
+                {money(tax.total)}
+              </span>
+              {tax.takenOff > 0 && (
+                <span className="muted small">
+                  ≈ {money(tax.takenOff)} already taken off take-home pay
+                  {tax.owed > 0 && <>, {money(tax.owed)} still owed</>}
+                </span>
+              )}
+            </div>
+            <div className="stub-line">
+              <span className="label">Take-home</span>
+              <span className="value num">
+                {!tax.takenOff && <span className="op">=</span>}
+                {money(sum.earnings - tax.owed)}
+              </span>
+              {tax.takenOff > 0 && (
+                <span className="muted small">
+                  {tax.owed > 0 ? 'After setting aside what’s still owed' : 'What reached you'}
+                </span>
+              )}
+            </div>
           </>
         )}
         {sum.hours > 0 && <StubLine label="Hours worked">{hours(sum.hours)}</StubLine>}

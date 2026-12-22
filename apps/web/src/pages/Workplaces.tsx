@@ -610,7 +610,7 @@ function WorkplaceSettings({ w }: { w: Workplace }) {
           term="Pay you record"
           note={
             w.takeHome
-              ? 'Already taxed, so it isn’t in the tax estimate.'
+              ? 'Already taxed. The estimate counts its tax as taken off, not owed.'
               : 'Timework estimates the tax on it.'
           }
         >

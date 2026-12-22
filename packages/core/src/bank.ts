@@ -1,4 +1,4 @@
-import { estimateTaxes, taxYearFor } from './taxes';
+import { beforeTax, taxYearFor } from './taxes';
 import { nameKey } from './budget';
 import type { Province } from './profile';
 import type { Employment } from './types';
@@ -412,23 +412,9 @@ export function grossUp(
   employment: Employment = 'employee',
   year = new Date().getFullYear(),
 ) {
-  const annualNet = net * paysPerYear;
-  const taxYear = taxYearFor(year);
-  const takeHome = (gross: number) => {
-    const income = new Map([[taxYear, gross]]);
-    const split =
-      employment === 'self' ? { self: income } : employment === 'noEi' ? { noEi: income } : {};
-    return estimateTaxes(income, split, province)?.netIncome ?? gross;
-  };
-  // Take-home rises with gross, so search for the gross that leaves this net.
-  let low = annualNet;
-  let high = annualNet * 2 + 10000;
-  for (let i = 0; i < 60 && high - low > 0.5; i++) {
-    const mid = (low + high) / 2;
-    if (takeHome(mid) < annualNet) low = mid;
-    else high = mid;
-  }
-  return round2(high / paysPerYear);
+  const shares = employment === 'self' ? { self: 1 } : employment === 'noEi' ? { noEi: 1 } : {};
+  const gross = beforeTax(net * paysPerYear, taxYearFor(year), province, shares);
+  return round2((gross ?? net * paysPerYear) / paysPerYear);
 }
 
 export type MemberTxn = { userId: string; firstName: string; txn: BankTxn };

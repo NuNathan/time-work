@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { profileProblem, provinceOptions } from '../src/profile';
-import { estimateTaxes, taxYearFor } from '../src/taxes';
+import { estimateTaxes, taxTakenOff, taxWithTakeHome, taxYearFor } from '../src/taxes';
 import tables from '../src/tax-brackets.json';
 import { annualIncome } from '../src/earnings';
 
@@ -136,4 +136,58 @@ test('a year without tax tables uses the closest year’s rates and says so', ()
   ]);
   assert.equal(taxYearFor(2030), 2026);
   assert.equal(taxYearFor(2025), 2025);
+});
+
+test('estimates the tax that should have come off take-home pay, without taxing it again', () => {
+  const full = estimateTaxes(pay(60000), {}, 'ON')!;
+  const { add, income, split } = annualIncome();
+  add(2026, full.netIncome, 'employee', false, true);
+  add(2026, 5000, 'employee', true); // Before-tax cash tips
+  // The take-home pay stays out of income tax and isn't grossed up.
+  assert.equal(income.get(2026), full.netIncome + 5000);
+  const taxed = estimateTaxes(income, split, 'ON')!;
+  near(taxed.totalTax, estimateTaxes(pay(5000), { directTips: pay(5000) }, 'ON')!.totalTax);
+  const off = taxTakenOff(split, 'ON')!;
+  assert.ok(Math.abs(off.tax - full.totalTax) < 1, `${off.tax} vs ${full.totalTax}`);
+  assert.equal(off.takeHome, full.netIncome);
+  assert.ok(Math.abs(off.rate - full.effectiveRate) < 0.001);
+
+  // A job exempt from EI has less taken off.
+  const noEi = annualIncome();
+  noEi.add(2026, full.netIncome, 'noEi', false, true);
+  assert.ok(taxTakenOff(noEi.split, 'ON')!.tax < off.tax);
+  assert.equal(taxTakenOff({}, 'ON')!.tax, 0);
+});
+
+// Working back to pay before tax stops within 50 cents.
+const close = (actual: number, expected: number) =>
+  assert.ok(Math.abs(actual - expected) < 1, `${actual} vs ${expected}`);
+
+test('the full estimate counts tax on take-home pay, and what is owed is only the rest', () => {
+  const job = estimateTaxes(pay(50000), {}, 'AB')!;
+  // Take-home only: the total is what came off, and nothing is owed.
+  const only = annualIncome();
+  only.add(2026, job.netIncome, 'employee', false, true);
+  const t = taxWithTakeHome(only.income, only.split, 'AB')!;
+  close(t.totalTax, job.totalTax);
+  close(t.takenOff, job.totalTax);
+  assert.ok(t.owed < 1);
+  close(t.netIncome, job.netIncome);
+  close(t.payBeforeTax, 50000);
+
+  // Before-tax pay on top is taxed at the higher bracket the combined pay reaches.
+  const both = annualIncome();
+  both.add(2026, job.netIncome, 'employee', false, true);
+  both.add(2026, 20000, 'employee');
+  const m = taxWithTakeHome(both.income, both.split, 'AB')!;
+  close(m.totalTax, estimateTaxes(pay(70000), {}, 'AB')!.totalTax);
+  close(m.owed, m.totalTax - m.takenOff);
+  assert.ok(m.owed > estimateTaxes(pay(20000), {}, 'AB')!.totalTax);
+  close(m.netIncome, job.netIncome + 20000 - m.owed);
+
+  // Without take-home pay it matches the plain estimate.
+  const plain = taxWithTakeHome(pay(40000), {}, 'ON')!;
+  close(plain.totalTax, estimateTaxes(pay(40000), {}, 'ON')!.totalTax);
+  close(plain.owed, plain.totalTax);
+  assert.equal(plain.takenOff, 0);
 });

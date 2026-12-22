@@ -3,7 +3,9 @@ import type { Province } from './profile';
 
 type YearTable = (typeof tables)[keyof typeof tables];
 type TaxYear = keyof typeof tables;
-const tableYears = Object.keys(tables).map(Number).sort((a, b) => a - b);
+const tableYears = Object.keys(tables)
+  .map(Number)
+  .sort((a, b) => a - b);
 
 /** The oldest year with tax tables. */
 export const firstTaxYear = tableYears[0];
@@ -89,6 +91,9 @@ export type IncomeSplit = {
   noEiTips?: Map<number, number>;
   /** Income recorded after tax, like take-home pay. It's in `annual` but isn't taxed. */
   takeHome?: Map<number, number>;
+  /** The parts of takeHome from jobs exempt from EI and from self-employment. */
+  takeHomeNoEi?: Map<number, number>;
+  takeHomeSelf?: Map<number, number>;
 };
 
 // Annual planning estimate, assuming work and residence in the same province.
@@ -169,6 +174,118 @@ export function estimateTaxes(
     netIncome: gross - totalTax,
     effectiveRate: gross ? totalTax / gross : 0,
     // Years estimated with another year's rates, with the year whose rates they use.
-    borrowed: borrowedYears(annual.keys()).map((year) => ({ year, rates: taxYearFor(year) })),
+    borrowed: borrowedYears(annual.keys()).map((year) => ({
+      year,
+      rates: taxYearFor(year),
+    })),
+  };
+}
+
+/**
+ * The income before tax that leaves `net` after this year's tax and
+ * contributions, with the given shares exempt from EI or self-employed.
+ * Null when the province can't be estimated.
+ */
+export function beforeTax(
+  net: number,
+  year: number,
+  province: Province,
+  shares: { noEi?: number; self?: number } = {},
+) {
+  const left = (gross: number) => {
+    const of = (share = 1) => new Map([[year, gross * share]]);
+    return estimateTaxes(
+      of(),
+      {
+        ...(shares.noEi ? { noEi: of(shares.noEi) } : {}),
+        ...(shares.self ? { self: of(shares.self) } : {}),
+      },
+      province,
+    )?.netIncome;
+  };
+  if (left(net) === undefined) return null;
+  // Take-home rises with gross, so search for the gross that leaves this net.
+  let low = net;
+  let high = net * 2 + 10000;
+  for (let i = 0; i < 60 && high - low > 0.5; i++) {
+    const mid = (low + high) / 2;
+    if (left(mid)! < net) low = mid;
+    else high = mid;
+  }
+  return high;
+}
+
+/**
+ * An estimate of the tax and contributions that should have come off pay
+ * recorded after tax, per year. Each year's take-home pay is treated as that
+ * year's only income, the way payroll withholds. It isn't added to income or
+ * to the tax estimate. Null when the province can't be estimated.
+ */
+export function taxTakenOff(split: IncomeSplit, province: Province) {
+  const { takeHome = new Map(), takeHomeNoEi = new Map(), takeHomeSelf = new Map() } = split;
+  const byYear = new Map<number, number>();
+  let tax = 0;
+  let net = 0;
+  for (const [year, amount] of takeHome) {
+    if (amount <= 0) continue;
+    const gross = beforeTax(amount, year, province, {
+      noEi: sum(takeHomeNoEi, year) / amount,
+      self: sum(takeHomeSelf, year) / amount,
+    });
+    if (gross === null) return null;
+    byYear.set(year, gross - amount);
+    tax += gross - amount;
+    net += amount;
+  }
+  // The share of pay before tax that was taken off.
+  return { tax, takeHome: net, rate: net ? tax / (tax + net) : 0, byYear };
+}
+
+/**
+ * The full tax estimate, including what likely came off take-home pay. For the
+ * calculation only, take-home pay is turned back into pay before tax so the
+ * brackets see everything earned. `totalTax` is the whole amount, `takenOff`
+ * the part likely already taken off take-home pay, and `owed` the rest, which
+ * comes from pay recorded before tax. `netIncome` is the income as logged less
+ * what's owed. Null when the province can't be estimated.
+ */
+export function taxWithTakeHome(
+  annual: Map<number, number>,
+  split: IncomeSplit = {},
+  province: Province = 'AB',
+) {
+  const off = taxTakenOff(split, province);
+  if (!off) return null;
+  const { takeHome = new Map(), takeHomeNoEi = new Map(), takeHomeSelf = new Map() } = split;
+  const before = new Map<number, number>();
+  const noEi = new Map(split.noEi ?? []);
+  const self = new Map(split.self ?? []);
+  let income = 0;
+  for (const [year, total] of annual) {
+    const after = sum(takeHome, year);
+    const extra = off.byYear.get(year) ?? 0;
+    income += total;
+    before.set(year, total + extra);
+    if (after > 0) {
+      const k = (after + extra) / after;
+      noEi.set(year, sum(noEi, year) + sum(takeHomeNoEi, year) * k);
+      self.set(year, sum(self, year) + sum(takeHomeSelf, year) * k);
+    }
+  }
+  const tax = estimateTaxes(
+    before,
+    { directTips: split.directTips, noEiTips: split.noEiTips, noEi, self },
+    province,
+  );
+  if (!tax) return null;
+  // Combined pay can only raise the tax, apart from small shared CPP and EI limits.
+  const owed = Math.max(0, tax.totalTax - off.tax);
+  return {
+    ...tax,
+    takenOff: off.tax,
+    owed,
+    /** Logged income with the estimated tax on take-home pay added back. */
+    payBeforeTax: income + off.tax,
+    netIncome: income - owed,
   };
 }

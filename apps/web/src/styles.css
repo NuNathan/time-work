@@ -114,8 +114,7 @@ p {
   gap: 28px;
   padding: 28px 18px;
   background:
-    radial-gradient(120% 40% at 0% 0%, rgba(98, 67, 217, 0.35), transparent 70%),
-    var(--night);
+    radial-gradient(120% 40% at 0% 0%, rgba(98, 67, 217, 0.35), transparent 70%), var(--night);
   color: var(--mist);
 }
 .brand {
@@ -475,11 +474,12 @@ p {
   border-bottom: 1px dashed var(--edge);
 }
 .stub-lines {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 22px 28px;
 }
 .stub-line {
+  flex: 1 1 120px;
   display: grid;
   gap: 2px;
   /* Values share a baseline even when a label wraps onto two lines. */
@@ -494,6 +494,10 @@ p {
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+.stub-line.lead {
+  /* The lead figure keeps its full width; the others share what's left. */
+  flex: 0 0 auto;
 }
 .stub-line.lead .value {
   font-size: 52px;
@@ -712,6 +716,18 @@ tfoot td {
 .stat .note {
   font-size: 12px;
   color: var(--slate);
+}
+/* Tax still owed: the figure to act on, so it reads in red */
+.stat.owed {
+  background: #fbeef1;
+}
+.stat.owed .label,
+.stat.owed .value,
+td.owed {
+  color: var(--danger);
+}
+tr.strong td {
+  font-weight: 700;
 }
 .segbar {
   display: flex;

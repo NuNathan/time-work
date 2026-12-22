@@ -29,7 +29,7 @@ import { getTasks, getWorkplaces, restoreBackup } from '@/store/storage';
 import { countHoursEntries, hoursLabel } from '@timework/core/hours';
 import { countExtraPay } from '@timework/core/extra';
 import { exportFiles } from '@timework/core/export';
-import { estimateTaxes } from '@timework/core/taxes';
+import { taxWithTakeHome } from '@timework/core/taxes';
 import { AccountPanel } from '@/components/work/account';
 import { calcEarnings } from '@timework/core/earnings';
 import { type Backup, readBackup, mergeBackup } from '@timework/core/backup';
@@ -147,8 +147,12 @@ export default function AnalysisScreen() {
     };
   }, [mode.kind]);
   const province = mode.kind === 'local' ? localProvince : profileProvince;
-  const taxes = earnings && province ? estimateTaxes(earnings.annual, earnings, province) : null;
+  // The full estimate, including what likely came off take-home pay.
+  const taxes = earnings && province ? taxWithTakeHome(earnings.annual, earnings, province) : null;
   const taxYears = earnings ? [...earnings.annual.keys()].sort().join(', ') : '';
+  const takeHome = earnings
+    ? [...(earnings.takeHome?.values() ?? [])].reduce((a, b) => a + b, 0)
+    : 0;
   return (
     <Page>
       <Heading
@@ -247,12 +251,31 @@ export default function AnalysisScreen() {
                 <Amount label="EI" value={money(taxes.ei)} />
                 <View style={ui.divider} />
                 <Amount label="Total tax" value={money(taxes.totalTax)} strong />
-                <Amount label="Estimated net income" value={money(taxes.netIncome)} strong />
+                {taxes.takenOff > 0 && (
+                  <Amount
+                    label="Likely taken off take-home pay"
+                    value={'≈ ' + money(taxes.takenOff)}
+                  />
+                )}
                 <Amount
-                  label="Effective rate"
+                  label="Estimated tax owed"
+                  value={money(taxes.owed)}
+                  strong
+                  tone={c.danger}
+                />
+                <View style={ui.divider} />
+                <Amount label="Take-home" value={money(taxes.netIncome)} strong />
+                <Amount
+                  label={takeHome > 0 ? 'Effective rate, of pay before tax' : 'Effective rate'}
                   value={(taxes.effectiveRate * 100).toFixed(1) + '%'}
                 />
               </Panel>
+              <Copy tone={c.slate}>
+                Tax owed is for pay recorded before tax.
+                {takeHome > 0
+                  ? ` ${money(takeHome)} is take-home pay, recorded after tax. The total includes about ${money(taxes.takenOff)} likely taken off it before it reached you, worked out the way payroll withholds. Your pay stubs or T4 show what was actually taken off. If it was much less, you’ll owe more when you file.`
+                  : ''}
+              </Copy>
             </View>
           )}
         </>
@@ -312,13 +335,8 @@ export default function AnalysisScreen() {
           <Copy>
             This ZIP contains {count(preview.workplaces.length, 'workplace')},{' '}
             {count(countHoursEntries(preview.workplaces), 'hours entry', 'hours entries')},{' '}
-            {count(
-              countExtraPay(preview.workplaces),
-              'pay entry',
-              'pay entries',
-            )}{' '}
-            and {count(preview.tasks.length, 'shift or task history', 'shift and task histories')}{' '}
-            with{' '}
+            {count(countExtraPay(preview.workplaces), 'pay entry', 'pay entries')} and{' '}
+            {count(preview.tasks.length, 'shift or task history', 'shift and task histories')} with{' '}
             {count(
               preview.tasks.reduce((n, t) => n + t.timeLogs.length, 0),
               'clocked session',
@@ -371,17 +389,25 @@ function Amount({
   label,
   value,
   strong = false,
+  tone,
 }: {
   label: string;
   value: string;
   strong?: boolean;
+  /** Colours both the label and the value, like red for tax owed. */
+  tone?: string;
 }) {
   return (
     <View style={ui.row}>
-      <Copy tone={strong ? c.ink : c.slate} kind={strong ? 'action' : 'body'} style={{ flex: 1 }}>
+      <Copy
+        tone={tone ?? (strong ? c.ink : c.slate)}
+        kind={strong ? 'action' : 'body'}
+        style={{ flex: 1 }}
+      >
         {label}
       </Copy>
       <Copy
+        tone={tone}
         kind={strong ? 'name' : 'action'}
         style={{ fontVariant: ['tabular-nums'], maxWidth: '55%' }}
       >

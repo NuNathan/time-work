@@ -46,8 +46,9 @@ test('all-time savings use each year’s own income, and years without tables bo
   const lines = [...week('2025-12-15'), ...week('2026-12-14')];
   const estimate = taxOn(lines, null);
   assert.equal(estimate.gross, 2250);
+  const { takenOff, owed, payBeforeTax, ...plain } = estimate.tax!;
   assert.deepEqual(
-    estimate.tax,
+    plain,
     estimateTaxes(
       new Map([
         [2025, 1125],
@@ -55,6 +56,10 @@ test('all-time savings use each year’s own income, and years without tables bo
       ]),
     ),
   );
+  // Nothing was recorded after tax, so all of it is owed.
+  assert.equal(takenOff, 0);
+  assert.equal(owed, plain.totalTax);
+  assert.equal(payBeforeTax, 2250);
   const withEarlier = taxOn([...lines, ...week('2024-12-16')], null).tax!;
   assert.deepEqual(withEarlier.borrowed, [{ year: 2024, rates: 2025 }]);
   assert.ok(withEarlier.totalTax >= estimate.tax!.totalTax);
@@ -76,5 +81,9 @@ test('household estimates apply each member’s residence separately', () => {
   const income = new Map([[2026, 60000]]);
   const expected =
     estimateTaxes(income, {}, 'AB')!.totalTax + estimateTaxes(income, {}, 'QC')!.totalTax;
-  assert.equal(householdTax([member('AB'), member('QC')]), expected);
+  assert.deepEqual(householdTax([member('AB'), member('QC')]), {
+    total: expected,
+    takenOff: 0,
+    owed: expected,
+  });
 });

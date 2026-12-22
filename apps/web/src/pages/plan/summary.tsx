@@ -7,6 +7,7 @@ export function PersonalSummary({
   net,
   gross,
   taxes,
+  takenOff,
   income,
   basis,
   shared,
@@ -20,6 +21,8 @@ export function PersonalSummary({
   net: number;
   gross: number;
   taxes: number;
+  /** Estimated tax already taken off take-home pay. Not in gross or taxes. */
+  takenOff: number;
   income: Income;
   /** Where tracked income comes from, like "Average of March to May". */
   basis: string;
@@ -43,13 +46,20 @@ export function PersonalSummary({
       <dl className="plan-lines">
         <div>
           <dt>Gross pay</dt>
-          <dd>{moneyExact(gross)}</dd>
+          <dd>{moneyExact(gross + takenOff)}</dd>
         </div>
         <div>
           <dt>Tax and deductions</dt>
-          <dd>−{moneyExact(taxes)}</dd>
+          <dd>−{moneyExact(taxes + takenOff)}</dd>
         </div>
       </dl>
+      {takenOff > 0 && (
+        <p className="muted small">
+          Includes about {moneyExact(takenOff)} a month likely taken off take-home pay before it
+          reached you
+          {taxes > 0 ? `, and ${moneyExact(taxes)} still owed on pay recorded before tax` : ''}.
+        </p>
+      )}
       {income.source === 'tracked' && (
         <p className="muted small">
           {gross ? basis : 'No logged income in the last three full months.'}

@@ -160,7 +160,7 @@ export function ExtraForm({
         />
         <Copy kind="note" tone={c.slate}>
           {afterTax
-            ? 'Take-home pay counts as income but stays out of the tax estimate, so it isn’t taxed twice.'
+            ? 'Take-home pay counts as income. Its tax is estimated as already taken off, so it isn’t owed again.'
             : 'Timework estimates the tax on it.'}
         </Copy>
       </View>

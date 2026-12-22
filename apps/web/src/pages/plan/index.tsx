@@ -296,6 +296,7 @@ export function Plan({
               net={net}
               gross={gross}
               taxes={taxes}
+              takenOff={income.source === 'tracked' ? state.tracked.takenOff : 0}
               income={income}
               basis={state.tracked.basis}
               shared={!!shared}

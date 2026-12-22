@@ -179,8 +179,8 @@ export function WorkplaceDialog({
             <span>
               <b>Take-home pay</b>
               <span className="muted small block">
-                What you actually get, with tax already taken off. It counts as income but isn’t in
-                the tax estimate, so it isn’t taxed twice.
+                What you actually get, with tax already taken off. It counts as income, and its tax
+                is estimated as already taken off, so it isn’t owed again.
               </span>
             </span>
           </label>

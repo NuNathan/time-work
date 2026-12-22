@@ -1,7 +1,7 @@
 import { regions } from '@timework/core/profile';
 import { useState } from 'react';
 import { inRange } from '@timework/core/ledger';
-import { estimateTaxes } from '@timework/core/taxes';
+import { taxWithTakeHome } from '@timework/core/taxes';
 import { ScopeSelect } from '../scope-select';
 import { useLedgers, type PersonLines } from '../data';
 import { money, percent } from '../format';
@@ -12,7 +12,7 @@ import { taxOn, yearElapsed } from '../analysis';
 import { firstTaxYear } from '@timework/core/taxes';
 import { HouseholdFiling } from '../household-tax';
 
-type Estimate = Omit<NonNullable<ReturnType<typeof estimateTaxes>>, 'borrowed'>;
+type Estimate = Omit<NonNullable<ReturnType<typeof taxWithTakeHome>>, 'borrowed'>;
 
 const yearLines = (p: PersonLines, year: number) =>
   inRange(p.lines, `${year}-01-01`, `${year}-12-31`);
@@ -40,7 +40,7 @@ const parts = (gross: number, t: Estimate, plans: TaxPlans) =>
   ].map((p) => ({ ...p, share: gross ? p.value / gross : 0 }));
 
 function Breakdown({ gross, tax, plans }: { gross: number; tax: Estimate; plans: TaxPlans }) {
-  const rows = parts(gross, tax, plans);
+  const rows = parts(tax.payBeforeTax, tax, plans);
   return (
     <>
       <SegmentedBar parts={rows} />
@@ -54,11 +54,31 @@ function Breakdown({ gross, tax, plans }: { gross: number; tax: Estimate; plans:
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td>Income</td>
-              <td className="r">{money(gross)}</td>
-              <td className="r">100%</td>
-            </tr>
+            {tax.takenOff > 0 ? (
+              <>
+                <tr>
+                  <td>Income</td>
+                  <td className="r">{money(gross)}</td>
+                  <td className="r">{percent(gross / tax.payBeforeTax)}</td>
+                </tr>
+                <tr>
+                  <td>Tax already taken off take-home pay (estimate)</td>
+                  <td className="r">+{money(tax.takenOff)}</td>
+                  <td className="r">{percent(tax.takenOff / tax.payBeforeTax)}</td>
+                </tr>
+                <tr className="strong">
+                  <td>Pay before tax</td>
+                  <td className="r">{money(tax.payBeforeTax)}</td>
+                  <td className="r">100%</td>
+                </tr>
+              </>
+            ) : (
+              <tr>
+                <td>Income</td>
+                <td className="r">{money(gross)}</td>
+                <td className="r">100%</td>
+              </tr>
+            )}
             {rows.slice(1).map((r) => (
               <tr key={r.label}>
                 <td>
@@ -110,6 +130,9 @@ export function Taxes() {
       a.ei += e.tax.ei;
       a.totalTax += e.tax.totalTax;
       a.netIncome += e.tax.netIncome;
+      a.takenOff += e.tax.takenOff;
+      a.owed += e.tax.owed;
+      a.payBeforeTax += e.tax.payBeforeTax;
       return a;
     },
     {
@@ -122,12 +145,16 @@ export function Taxes() {
       totalTax: 0,
       netIncome: 0,
       effectiveRate: 0,
+      takenOff: 0,
+      owed: 0,
+      payBeforeTax: 0,
     },
   );
-  totals.effectiveRate = gross ? totals.totalTax / gross : 0;
+  totals.effectiveRate = totals.payBeforeTax ? totals.totalTax / totals.payBeforeTax : 0;
   const borrowed = new Map(
     each.flatMap((e) => e.tax?.borrowed ?? []).map((b) => [b.year, b.rates]),
   );
+  const takeHome = each.reduce((a, e) => a + e.takeHome, 0);
   const direct = each.reduce((a, e) => a + e.direct, 0);
   const self = each.reduce((a, e) => a + e.self, 0);
   const noEi = each.reduce((a, e) => a + e.noEi, 0);
@@ -143,9 +170,10 @@ export function Taxes() {
           return {
             income: a.income + pace.gross,
             tax: a.tax + (pace.tax?.totalTax ?? 0),
+            owed: a.owed + (pace.tax?.owed ?? 0),
           };
         },
-        { income: 0, tax: 0 },
+        { income: 0, tax: 0, owed: 0 },
       )
     : null;
 
@@ -191,9 +219,31 @@ export function Taxes() {
               value={money(gross)}
               note={current ? 'So far this year' : undefined}
             />
-            <Stat label="Estimated tax and deductions" value={money(totals.totalTax)} />
-            <Stat label="Take-home" value={money(totals.netIncome)} />
-            <Stat label="Effective rate" value={percent(totals.effectiveRate)} />
+            <Stat
+              label="Estimated tax and deductions"
+              value={money(totals.totalTax)}
+              note={
+                takeHome
+                  ? `≈ ${money(totals.takenOff)} already taken off take-home pay`
+                  : 'All of it on pay recorded before tax'
+              }
+            />
+            <Stat
+              className="stat owed"
+              label="Estimated tax owed"
+              value={money(totals.owed)}
+              note="On pay recorded before tax"
+            />
+            <Stat
+              label="Take-home"
+              value={money(totals.netIncome)}
+              note={takeHome ? 'After what’s owed' : undefined}
+            />
+            <Stat
+              label="Effective rate"
+              value={percent(totals.effectiveRate)}
+              note={takeHome ? 'Of pay before tax' : undefined}
+            />
           </div>
           {borrowed.size > 0 && (
             <p className="note-box">
@@ -205,11 +255,13 @@ export function Taxes() {
               {borrowed.size > 1 ? 'those years' : 'that year'} yet.
             </p>
           )}
-          {each.some((e) => e.takeHome > 0) && (
+          {takeHome > 0 && (
             <p className="note-box">
-              {money(each.reduce((a, e) => a + e.takeHome, 0))} of this income is take-home pay from
-              workplaces set to record pay after tax. It’s counted as income, but tax isn’t
-              estimated on it again, so the estimate here only covers your other pay.
+              {money(takeHome)} of your income is take-home pay, recorded after tax. The estimate
+              includes ≈ {money(totals.takenOff)} that was likely taken off it before it reached
+              you, worked out the way payroll withholds. Only what’s owed is still to pay. Your pay
+              stubs or T4 show what was actually taken off. If it was much less, you’ll owe more
+              when you file.
             </p>
           )}
 
@@ -224,7 +276,7 @@ export function Taxes() {
             />
           </Panel>
 
-          <Savings gross={gross} net={totals.netIncome} />
+          <Savings gross={totals.payBeforeTax} net={totals.netIncome} />
 
           {each.length > 1 && (
             <Panel title="By person" note="Each person is taxed on their own income.">
@@ -235,6 +287,7 @@ export function Taxes() {
                       <th>Person</th>
                       <th className="r">Income</th>
                       <th className="r">Tax and deductions</th>
+                      <th className="r">Owed</th>
                       <th className="r">Take-home</th>
                       <th className="r">Effective rate</th>
                     </tr>
@@ -247,6 +300,7 @@ export function Taxes() {
                         </td>
                         <td className="r">{money(e.gross)}</td>
                         <td className="r">{money(e.tax?.totalTax ?? 0)}</td>
+                        <td className="r owed">{money(e.tax?.owed ?? 0)}</td>
                         <td className="r">{money(e.tax?.netIncome ?? 0)}</td>
                         <td className="r">{percent(e.tax?.effectiveRate ?? 0)}</td>
                       </tr>
@@ -257,6 +311,7 @@ export function Taxes() {
                       <td>Household</td>
                       <td className="r">{money(gross)}</td>
                       <td className="r">{money(totals.totalTax)}</td>
+                      <td className="r owed">{money(totals.owed)}</td>
                       <td className="r">{money(totals.netIncome)}</td>
                       <td className="r">{percent(totals.effectiveRate)}</td>
                     </tr>
@@ -279,14 +334,15 @@ export function Taxes() {
                 <Stat label={`Income for ${year}`} value={money(projected.income)} />
                 <Stat label="Tax and deductions" value={money(projected.tax)} />
                 <Stat
+                  className="stat owed"
                   label="Set aside each month"
-                  value={money(projected.tax / 12)}
-                  note="If nothing is withheld from your pay"
+                  value={money(projected.owed / 12)}
+                  note="For the tax owed on pay recorded before tax"
                 />
               </div>
               <p className="muted small">
-                This projection assumes the same pace for the rest of the year. It excludes tax
-                already withheld and payments you’ve made.
+                This projection assumes the same pace for the rest of the year. Setting aside leaves
+                out tax likely taken off take-home pay, but not tax payments you’ve made.
               </p>
             </Panel>
           )}
