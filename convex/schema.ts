@@ -64,6 +64,8 @@ export const extraData = v.object({
   day: v.string(),
   amount: v.number(),
   direct: v.boolean(),
+  // After tax or not, for this entry alone. Missing follows the workplace.
+  takeHome: v.optional(v.boolean()),
   note: v.optional(v.string()),
 });
 

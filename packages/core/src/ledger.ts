@@ -54,7 +54,7 @@ export function ledger({ workplaces, tasks }: Backup, now: number): Line[] {
         amount: countsAsPay(wp, e) ? e.amount : 0,
         direct: e.direct,
         employment,
-        takeHome,
+        takeHome: e.takeHome ?? takeHome,
       });
   }
   for (const task of tasks)

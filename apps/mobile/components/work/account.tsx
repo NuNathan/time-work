@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useMutation, useQuery } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
+import * as Clipboard from 'expo-clipboard';
 import { api } from '@backend/_generated/api';
 import { authMessage } from '@backend/authMessage';
 import { color as c, space as s } from '@/constants/theme';
@@ -193,14 +194,38 @@ function CodeSheet({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function submit() {
-    if (busy || !code.trim()) {
+  // App codes keep only their digits, so a code copied as "123 456" or with a
+  // line break still fits. Recovery codes are checked as typed, less spaces.
+  const clean = (text: string) =>
+    recovery ? text.trim().slice(0, 16) : text.replace(/\D/g, '').slice(0, 6);
+
+  function enter(text: string) {
+    const next = clean(text);
+    setCode(next);
+    // A whole app code verifies straight away, so a pasted one needs no tap.
+    if (!recovery && next.length === 6) void submit(next);
+  }
+
+  // Long-press paste doesn't always appear in a sheet on Android, so the
+  // clipboard is also a button away.
+  async function paste() {
+    const text = await Clipboard.getStringAsync().catch(() => '');
+    if (!clean(text)) {
+      setError('Copy the code first, then tap Paste.');
+      return;
+    }
+    setError('');
+    enter(text);
+  }
+
+  async function submit(value = code) {
+    if (busy || !value.trim()) {
       return;
     }
     setBusy(true);
     setError('');
     try {
-      const result = await signInWithCode({ challenge, code });
+      const result = await signInWithCode({ challenge, code: value });
       if (result.status === 'complete') {
         await setSession(result.tokens);
         onSignedIn();
@@ -236,18 +261,33 @@ function CodeSheet({
         key={recovery ? 'recovery' : 'app'}
         label={recovery ? 'Recovery code' : 'Code'}
         value={code}
-        onChangeText={setCode}
+        onChangeText={enter}
         keyboardType={recovery ? 'default' : 'number-pad'}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="one-time-code"
         textContentType="oneTimeCode"
-        maxLength={recovery ? 16 : 9}
         autoFocus
-        onSubmitEditing={submit}
+        onSubmitEditing={() => void submit()}
       />
       {!!error && <Copy tone={c.danger}>{error}</Copy>}
-      <Button label="Verify" busy={busy} disabled={!code.trim()} onPress={submit} />
+      <View style={[ui.row, { flexWrap: 'wrap' }]}>
+        <Button
+          label="Paste"
+          icon="clipboard"
+          variant="secondary"
+          disabled={busy}
+          onPress={() => void paste()}
+          style={{ flexGrow: 1 }}
+        />
+        <Button
+          label="Verify"
+          busy={busy}
+          disabled={!code.trim()}
+          onPress={() => void submit()}
+          style={{ flexGrow: 1 }}
+        />
+      </View>
       <Button
         label={recovery ? 'Use a code from the app' : 'Use a recovery code instead'}
         variant="quiet"

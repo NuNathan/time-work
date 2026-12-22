@@ -223,3 +223,27 @@ test('backups keep a valid employment type and reject others', () => {
     /employment/,
   );
 });
+
+test('one workplace can have take-home paycheques and before-tax tips', () => {
+  const place: Workplace = {
+    ...cafe,
+    takeHome: true,
+    extraPay: [
+      pay('cheque', '2026-03-06', 1500, 'salary'), // Follows the workplace: take-home
+      { ...pay('cash', '2026-03-07', 200), takeHome: false }, // Cash tips, before tax
+    ],
+  };
+  const lines = ledger({ workplaces: [place], tasks: [] }, 0);
+  assert.deepEqual(
+    lines.map((l) => [l.source, l.takeHome]),
+    [
+      ['salary', true],
+      ['tips', false],
+    ],
+  );
+  const year = annual(lines);
+  assert.equal(year.income.get(2026), 1700);
+  assert.equal(year.takeHome.get(2026), 1500);
+  assert.equal(calcEarnings([], [place], false, 0).takeHome.get(2026), 1500);
+  assert.equal(validExtra({ ...pay('x', '2026-03-07', 5), takeHome: 'yes' as never }), false);
+});

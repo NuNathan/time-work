@@ -52,7 +52,7 @@ export function calcEarnings(
       if (!countsAsPay(wp, entry)) continue;
       if (entry.kind !== 'salary' && wp.employment !== 'self') row.extra += entry.amount;
       row.earnings += entry.amount;
-      add(year, entry.amount, wp.employment, entry.direct, wp.takeHome);
+      add(year, entry.amount, wp.employment, entry.direct, entry.takeHome ?? wp.takeHome);
     }
     for (const entry of wp.hoursEntries ?? []) {
       const year = Number(lastDay(entry).slice(0, 4));

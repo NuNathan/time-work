@@ -23,16 +23,30 @@ time recorded by clocking in this week. Analysis counts a weekly total in the ye
 Sunday falls in, because the entry has no daily breakdown. A week from
 Dec 28 to Jan 3 counts toward the new year.
 
-## Tips and extra pay
+## Pay
 
-Use **Add tips or extra pay** for a dated payment without hours. Choose
-**Tips**, **Salary**, **Bonus** or **Other**. Enter gross pay before deductions.
-For a salaried job, enter each paycheque once. If you also want hours for that
+Use **Add pay** for a dated payment without hours. Choose **Tips**,
+**Salary**, **Bonus** or **Other**, and whether the amount is **Before tax** or
+**After tax**. It starts at the workplace's setting, and each entry can differ,
+so a workplace can have take-home paycheques and before-tax cash tips. After-tax
+pay counts as income but is left out of the tax estimate. An entry stores its
+own setting only when it differs from the workplace (or came from a bank
+deposit); otherwise it follows the workplace. For a salaried job, enter each
+paycheque once. If you also want hours for that
 work, leave the hourly rate blank to avoid counting the pay twice.
 
 For a job that earns tips, set **Tips** when you create or edit the workplace.
 **Log hours** offers a tips field for a single day and saves a separate entry.
 Add weekly tips separately. Each entry keeps its own payment method.
+
+Pay rules in **Banking → Pay** work the same way. A workplace can have any
+number of them. Each says what its deposits are (pay, tips, bonus, other pay,
+or just a label) and, separately, whether tax was already taken off. Pay and
+bonuses with tax taken off are worked back to pay before tax, or kept as
+take-home at a take-home workplace. Tips and other pay with tax taken off are
+kept as take-home. Deposits with no tax taken off are added before tax and
+taxed, whatever the workplace's usual setting. Deposits that aren't clearly payroll, like PayPal or e-transfers,
+are listed under **Other money in** and can be matched the same way.
 
 ## How you're paid
 

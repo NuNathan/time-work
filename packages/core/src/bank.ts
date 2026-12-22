@@ -60,13 +60,37 @@ export function sourceKey(t: Pick<BankTxn, 'name' | 'merchant'>) {
   return (kept.length ? kept : raw).slice(0, 3).join(' ') || 'unknown';
 }
 
-/** A readable name for a payment source. */
-export function sourceName(t: Pick<BankTxn, 'name' | 'merchant'>) {
-  if (t.merchant) return t.merchant;
-  return sourceKey(t)
+// Payment apps that pass money on from someone else. sourceKey drops their
+// names, so "PAYPAL *NETFLIX" counts as Netflix. Money coming in through one
+// keeps the app's name instead, so a "PAYPAL TRANSFER" isn't grouped with
+// every other transfer.
+const PAYMENT_APPS: [RegExp, string][] = [
+  [/\bpaypal\b/i, 'paypal'],
+  [/\b(sq|square)\b/i, 'square'],
+  [/\bapple\b/i, 'apple'],
+  [/\bgoogle\b/i, 'google'],
+];
+const paymentApp = (t: Pick<BankTxn, 'name' | 'merchant'>) =>
+  PAYMENT_APPS.find(([pattern]) => pattern.test((t.merchant ?? '') + ' ' + t.name))?.[1];
+
+/** Groups money coming in from the same place, keeping the payment app it came through. */
+export function depositKey(t: Pick<BankTxn, 'name' | 'merchant'>) {
+  const key = sourceKey(t);
+  const app = paymentApp(t);
+  if (!app || key.split(' ').includes(app)) return key;
+  return key === 'unknown' ? app : (app + ' ' + key).split(' ').slice(0, 3).join(' ');
+}
+
+const titleCase = (key: string) =>
+  key
     .split(' ')
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+
+/** A readable name for a payment source. */
+export function sourceName(t: Pick<BankTxn, 'name' | 'merchant'>) {
+  if (t.merchant) return t.merchant;
+  return titleCase(sourceKey(t));
 }
 
 const TRANSFER_WORDS = /\b(e-?transfer|etransfer|e-?tfr|interac|transfer|xfer|zelle|venmo|e transfer)\b/i;
@@ -293,14 +317,49 @@ export type IncomeSource = {
 
 /** Where money comes in from: pay deposits by payer, and cash deposits by account. */
 export function incomeSources(txns: BankTxn[], today: string): IncomeSource[] {
+  return groupIncome(txns, today, (t) => {
+    if (isCashDeposit(t)) return { kind: 'cash', key: 'cash' };
+    return isPayDeposit(t) ? { kind: 'source', key: sourceKey(t) } : null;
+  });
+}
+
+// Plaid's kinds of transfer in that are never pay: the person's own savings,
+// investments and loans.
+const OWN_MONEY = new Set([
+  'TRANSFER_IN_SAVINGS',
+  'TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS',
+  'TRANSFER_IN_CASH_ADVANCES_AND_LOANS',
+]);
+
+/**
+ * Money coming in that isn't clearly pay: payment apps like PayPal,
+ * e-transfers and other deposits, by source. Some work is paid this way, so
+ * these can be matched to a workplace too. Interest, refunds from stores and
+ * transfers from the person's own savings and loans are left out.
+ */
+export function otherIncome(txns: BankTxn[], today: string): IncomeSource[] {
+  return groupIncome(txns, today, (t) => {
+    if (isCashDeposit(t) || isPayDeposit(t)) return null;
+    if (t.detailed === 'INCOME_INTEREST_EARNED' || OWN_MONEY.has(t.detailed ?? '')) return null;
+    const category = budgetCategoryFor(t);
+    if (category && category !== 'Other' && !paymentApp(t)) return null; // A refund
+    return { kind: 'source', key: depositKey(t) };
+  });
+}
+
+/** Deposits grouped by source and account. `keyOf` gives a deposit's source, or null to skip it. */
+function groupIncome(
+  txns: BankTxn[],
+  today: string,
+  keyOf: (t: BankTxn) => Pick<IncomeSource, 'kind' | 'key'> | null,
+): IncomeSource[] {
   const groups = new Map<string, { kind: IncomeSource['kind']; list: BankTxn[] }>();
   for (const t of txns) {
     if (t.pending || t.amount >= 0) continue;
-    const cash = isCashDeposit(t);
-    if (!cash && !isPayDeposit(t)) continue;
-    const key = cash ? 'cash' : sourceKey(t);
-    const group = key + '|' + t.accountId;
-    const entry = groups.get(group) ?? { kind: cash ? 'cash' : 'source', list: [] };
+    const source = keyOf(t);
+    if (source === null) continue;
+    const group = source.key + '|' + t.accountId;
+    const entry = groups.get(group) ?? { kind: source.kind, list: [] };
     entry.list.push(t);
     groups.set(group, entry);
   }
@@ -308,10 +367,14 @@ export function incomeSources(txns: BankTxn[], today: string): IncomeSource[] {
     .map(([group, { kind, list }]) => {
       list.sort((a, b) => a.day.localeCompare(b.day));
       const last = list[list.length - 1];
+      const key = group.slice(0, group.lastIndexOf('|'));
       return {
-        key: group.slice(0, group.lastIndexOf('|')),
+        key,
         kind,
-        name: kind === 'cash' ? 'Cash deposits' : sourceName(last),
+        name:
+          kind === 'cash'
+            ? 'Cash deposits'
+            : (last.merchant ?? (key === sourceKey(last) ? sourceName(last) : titleCase(key))),
         accountId: last.accountId,
         count: list.length,
         typical: round2(median(list.map((t) => -t.amount))),
@@ -332,9 +395,9 @@ export type PayRuleMatch = { match: PayMatch; accountId?: string; from: string }
 export function matchesRule(t: BankTxn, rule: PayRuleMatch) {
   if (t.pending || t.amount >= 0 || t.day < rule.from) return false;
   if (rule.accountId && t.accountId !== rule.accountId) return false;
-  return rule.match.kind === 'cash'
-    ? isCashDeposit(t)
-    : !isCashDeposit(t) && sourceKey(t) === rule.match.key;
+  if (rule.match.kind === 'cash') return isCashDeposit(t);
+  // Rules made from the other money coming in use depositKey.
+  return !isCashDeposit(t) && (sourceKey(t) === rule.match.key || depositKey(t) === rule.match.key);
 }
 
 /**

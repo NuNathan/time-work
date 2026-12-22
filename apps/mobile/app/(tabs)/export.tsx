@@ -314,8 +314,8 @@ export default function AnalysisScreen() {
             {count(countHoursEntries(preview.workplaces), 'hours entry', 'hours entries')},{' '}
             {count(
               countExtraPay(preview.workplaces),
-              'tips or extra pay entry',
-              'tips and extra pay entries',
+              'pay entry',
+              'pay entries',
             )}{' '}
             and {count(preview.tasks.length, 'shift or task history', 'shift and task histories')}{' '}
             with{' '}
@@ -335,8 +335,8 @@ export default function AnalysisScreen() {
             ,{' '}
             {count(
               countExtraPay(merged.workplaces) - countExtraPay(data.workplaces),
-              'tips or extra pay entry',
-              'tips and extra pay entries',
+              'pay entry',
+              'pay entries',
             )}{' '}
             and{' '}
             {count(

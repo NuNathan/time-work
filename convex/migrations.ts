@@ -3,11 +3,13 @@ import { v } from 'convex/values';
 import { components } from './_generated/api';
 import { env, internalMutation } from './_generated/server';
 import type { DataModel } from './_generated/dataModel';
+import type { SyncData } from './schema';
 import { profileProblem } from '../packages/core/src/profile';
 import { encryptSecret, isEncryptedSecret } from '../packages/core/src/two-factor';
 import { sharedDuplicates } from '../packages/core/src/budget';
 import { budgetOf, listMembers } from './access';
-import { writeRecord } from './records';
+import { findRecord, writeRecord } from './records';
+import { openFor, type PayRuleData } from './bankData';
 
 const migrations = new Migrations<DataModel>(components.migrations);
 
@@ -104,6 +106,30 @@ export const removeSharedDuplicates = migrations.define({
         .take(4000);
       for (const e of expenses)
         if (repeats.has(e.categoryId)) await ctx.db.delete('expenses', e._id);
+    }
+  },
+});
+
+// Pay entries made from before-tax deposits (tips, other pay, untaxed pay)
+// used to follow their workplace, so at a take-home workplace they were left
+// out of the tax estimate. They now say they're before tax. Edits the person
+// made to them are kept.
+export const bankEntryTax = migrations.define({
+  table: 'payRules',
+  migrateOne: async (ctx, row) => {
+    const rule = await openFor<PayRuleData>(row.userId, row.data);
+    if (rule.afterTax || rule.kind === 'track') return;
+    const imports = await ctx.db
+      .query('bankImports')
+      .withIndex('by_rule', (q) => q.eq('rule', row._id))
+      .take(2000);
+    for (const i of imports) {
+      const entry = await findRecord(ctx, row.userId, 'extra', i.extraId);
+      const data = entry?.data as SyncData['extra'] | null | undefined;
+      if (!entry || !data || data.takeHome !== undefined) continue;
+      await writeRecord(ctx, row.userId, 'extra', i.extraId, { ...data, takeHome: false }, {
+        existing: entry,
+      });
     }
   },
 });

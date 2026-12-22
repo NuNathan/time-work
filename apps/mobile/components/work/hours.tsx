@@ -175,10 +175,10 @@ export function HoursForm({
             {invalidTips
               ? 'Enter an amount in dollars and cents, like 85 or 85.50.'
               : wp.employment === 'self'
-                ? 'Tips count as business income. Edit them later under Tips and extra pay.'
+                ? 'Tips count as business income. Edit them later under Pay.'
                 : wp.tips === 'direct'
-                  ? 'Tips paid to you directly. Edit them later under Tips and extra pay.'
-                  : 'Tips paid on your paycheque. Edit them later under Tips and extra pay.'}
+                  ? 'Tips paid to you directly. Edit them later under Pay.'
+                  : 'Tips paid on your paycheque. Edit them later under Pay.'}
           </Copy>
         </View>
       )}

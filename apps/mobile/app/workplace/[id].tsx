@@ -56,7 +56,7 @@ export default function WorkplaceDetailScreen() {
           <Button label="Log hours" icon="plus" onPress={() => setForm('hours')} />
           {create}
           <Button
-            label="Add tips or extra pay"
+            label="Add pay"
             icon="dollar-sign"
             variant="quiet"
             onPress={() => setForm('extra')}

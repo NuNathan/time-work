@@ -31,10 +31,10 @@ test('export files hold a CSV per record list and a backup that reads back', () 
     [...files.keys()],
     [
       'Cafe/Logged hours.csv',
-      'Cafe/Tips and extra pay.csv',
+      'Cafe/Pay.csv',
       'Cafe/Shifts.csv',
       'cafe (2)/Logged hours.csv',
-      'cafe (2)/Tips and extra pay.csv',
+      'cafe (2)/Pay.csv',
       'overview.csv',
       'backup.json',
     ],

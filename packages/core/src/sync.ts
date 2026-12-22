@@ -103,7 +103,7 @@ export function flatten({ workplaces, tasks }: Backup): Map<string, Record> {
         id: e.id,
         data: {
           workplaceId: w.id,
-          ...pick(e, ['kind', 'day', 'amount', 'direct', 'note']),
+          ...pick(e, ['kind', 'day', 'amount', 'direct', 'takeHome', 'note']),
         },
       });
   }

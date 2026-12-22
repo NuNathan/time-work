@@ -56,8 +56,8 @@ Neither requires the other, and a workplace can use both.
   again adds the next shift to it.
 - The horizon headline is this week's total from both sources. Show the
   **Shifts and tasks** section only when one exists. Logged hours sit below it, newest
-  first, and each row opens the same sheet for editing. **Tips and extra
-  pay** follows with the amount right-aligned.
+  first, and each row opens the same sheet for editing. **Pay** follows
+  with the amount right-aligned.
 - On a shift row, emphasize the workplace and label the duration **Current
   shift** or **Today**. On a task row, emphasize the assignment and show the
   workplace above it. Keep one primary button per row. Open the row for

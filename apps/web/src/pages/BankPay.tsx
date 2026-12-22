@@ -7,6 +7,7 @@ import {
   cadenceLabel,
   incomeSources,
   matchesRule,
+  otherIncome,
   perYear,
   type IncomeSource,
 } from '@timework/core/bank';
@@ -31,42 +32,32 @@ type Rule = FunctionReturnType<typeof api.bank.payRules>[number];
 type RuleData = Rule['rule'];
 type Kind = RuleData['kind'];
 
-const kinds: { value: Kind; afterTax: boolean; label: string; note: string }[] = [
+// What the deposits are. Whether tax was already taken off is a separate choice.
+const kinds: { value: Kind; label: string; note: string }[] = [
   {
     value: 'pay',
-    afterTax: true,
-    label: 'Paycheques, after tax',
-    note: 'Tax and deductions are already taken off what lands in your account. Timework works out the pay before tax, so after the estimated tax your take-home matches the deposit.',
+    label: 'Pay',
+    note: 'Paycheques, or payments for contract, freelance or gig work.',
   },
-  {
-    value: 'pay',
-    afterTax: false,
-    label: 'Pay with no tax taken off',
-    note: 'Contract, freelance or gig payments. Added as pay as deposited, and you owe the tax on it.',
-  },
-  {
-    value: 'tips',
-    afterTax: false,
-    label: 'Tips',
-    note: 'Cash or card tips you deposit yourself.',
-  },
-  { value: 'bonus', afterTax: true, label: 'Bonus', note: 'A bonus paid after tax.' },
+  { value: 'tips', label: 'Tips', note: 'Cash or card tips, deposited by you or paid out to you.' },
+  { value: 'bonus', label: 'Bonus', note: 'A one-time payment, such as a holiday bonus.' },
   {
     value: 'other',
-    afterTax: false,
     label: 'Other pay',
-    note: 'Added as other pay, as deposited.',
+    note: 'Commission, an allowance or anything else from this job.',
   },
   {
     value: 'track',
-    afterTax: false,
     label: 'Just label them',
     note: 'Show these deposits as pay from this workplace without adding pay. Use this when your logged hours already cover it.',
   },
 ];
+/** Like "Tips, before tax". */
 const kindLabel = (r: Pick<RuleData, 'kind' | 'afterTax'>) =>
-  kinds.find((k) => k.value === r.kind && (k.value !== 'pay' || k.afterTax === r.afterTax))
-    ?.label ?? 'Pay';
+  r.kind === 'track'
+    ? 'Labelled as pay'
+    : (kinds.find((k) => k.value === r.kind)?.label ?? 'Pay') +
+      (r.afterTax ? ', after tax' : ', before tax');
 
 /** The middle deposit, rounded to cents. */
 function usual(amounts: number[]) {
@@ -98,11 +89,18 @@ export function Pay({
   const workplaces = data.workplaces.filter((w) => !w.archived);
   const [editing, setEditing] = useState<{
     source?: IncomeSource;
+    // From the other money coming in, which is more often paid without tax.
+    other?: boolean;
     rule?: Rule;
     // Just created here; it may not be in the synced list yet.
     workplace?: Workplace;
   } | null>(null);
-  const [creating, setCreating] = useState<{ source?: IncomeSource } | null>(null);
+  const [creating, setCreating] = useState<{ source?: IncomeSource; other?: boolean } | null>(
+    null,
+  );
+  const [showOther, setShowOther] = useState(false);
+  const [search, setSearch] = useState('');
+  const [otherLimit, setOtherLimit] = useState(8);
   const [removing, setRemoving] = useState<Rule | null>(null);
 
   if (!on)
@@ -128,6 +126,40 @@ export function Pay({
         (!r.rule.accountId || r.rule.accountId === s.accountId),
     );
   const open = sources.filter((s) => !ruled(s));
+  const others = otherIncome(txns, today).filter((s) => !ruled(s));
+  const query = search.trim().toLowerCase();
+  const shownOthers = query
+    ? others.filter((s) => s.name.toLowerCase().includes(query) || s.key.includes(query))
+    : others;
+  const sourceRow = (s: IncomeSource, other = false) => (
+    <div key={s.key + s.accountId}>
+      <span className="grow">
+        <b>{s.name}</b>
+        {names.get(s.accountId) && (
+          <span className="muted"> into {accountLabel(names.get(s.accountId)!)}</span>
+        )}
+        <span className="muted small block">
+          {s.cadence ? cadenceLabel[s.cadence] + ', usually ' : 'Usually '}
+          {money(s.typical)} · {s.count} deposit{s.count === 1 ? '' : 's'}, last on{' '}
+          {dayLabel(s.lastDay)}
+        </span>
+      </span>
+      <button className="button quiet small" onClick={() => setCreating({ source: s, other })}>
+        <Icon name="plus" size={15} /> Create a new workplace
+      </button>
+      {workplaces.length > 0 && (
+        <button className="button small" onClick={() => setEditing({ source: s, other })}>
+          Match to a workplace
+        </button>
+      )}
+    </div>
+  );
+  // Grouped by workplace, so one with several sources reads together.
+  const sortedRules = [...rules].sort((a, b) =>
+    (places.get(a.rule.workplaceId)?.name ?? '').localeCompare(
+      places.get(b.rule.workplaceId)?.name ?? '',
+    ),
+  );
   const deposits = (r: RuleData) =>
     txns.filter((t) => matchesRule(t, { ...r, from: shiftDay(today, -90) }));
 
@@ -146,14 +178,17 @@ export function Pay({
           </div>
         </div>
       )}
-      <Panel title="Pay rules">
+      <Panel
+        title="Pay rules"
+        note="A workplace can have as many as it needs, like paycheques after tax and cash tips before tax."
+      >
         {!rules.length ? (
           <p className="muted">
             No rules yet. Pick a deposit below to say which workplace it’s from and how to count it.
           </p>
         ) : (
           <div className="list">
-            {rules.map((r) => {
+            {sortedRules.map((r) => {
               const place = places.get(r.rule.workplaceId);
               const account = r.rule.accountId ? names.get(r.rule.accountId) : undefined;
               const recent = deposits(r.rule);
@@ -164,7 +199,7 @@ export function Pay({
                     <b>{r.rule.name}</b>
                     {account && <span className="muted"> into {accountLabel(account)}</span>}
                     <span className="muted small block">
-                      {kindLabel(r.rule)} at {place?.name ?? 'a deleted workplace'}
+                      {kindLabel(r.rule)}, at {place?.name ?? 'a deleted workplace'}
                       {' · '}
                       {r.rule.kind === 'track'
                         ? `${recent.length} in the last 90 days`
@@ -191,36 +226,61 @@ export function Pay({
               : 'No pay or cash deposits found yet. Right after connecting, the bank can take a few minutes to send transactions.'}
           </p>
         ) : (
-          <div className="list">
-            {open.map((s) => (
-              <div key={s.key + s.accountId}>
-                <span className="grow">
-                  <b>{s.name}</b>
-                  {names.get(s.accountId) && (
-                    <span className="muted"> into {accountLabel(names.get(s.accountId)!)}</span>
-                  )}
-                  <span className="muted small block">
-                    {s.cadence ? cadenceLabel[s.cadence] + ', usually ' : 'Usually '}
-                    {money(s.typical)} · {s.count} deposit{s.count === 1 ? '' : 's'}, last on{' '}
-                    {dayLabel(s.lastDay)}
-                  </span>
-                </span>
-                <button className="button quiet small" onClick={() => setCreating({ source: s })}>
-                  <Icon name="plus" size={15} /> Create a new workplace
-                </button>
-                {workplaces.length > 0 && (
-                  <button className="button small" onClick={() => setEditing({ source: s })}>
-                    Match to a workplace
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+          <div className="list">{open.map((s) => sourceRow(s))}</div>
         )}
         <p className="muted small">
-          Timework looks for payroll and cash deposits. Transfers, including money from household
-          members, are left out.
+          Timework looks for payroll and cash deposits. Paid through PayPal, e-transfer or another
+          way? Find it under Other money in.
         </p>
+      </Panel>
+      <Panel title="Other money in" note="Last six months">
+        {!showOther ? (
+          <>
+            <p className="muted">
+              Payment apps like PayPal, e-transfers and other deposits that aren’t clearly pay. If
+              some of them are from work, match them to a workplace like a paycheque.
+            </p>
+            <div>
+              <button className="button secondary small" onClick={() => setShowOther(true)}>
+                Show other money in{others.length ? ` (${others.length})` : ''}
+              </button>
+            </div>
+          </>
+        ) : !others.length ? (
+          <p className="muted">No other money came in over the last six months.</p>
+        ) : (
+          <>
+            <Field label="Search">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="e.g. PayPal"
+              />
+            </Field>
+            {!shownOthers.length ? (
+              <p className="muted small">Nothing matches “{search.trim()}”.</p>
+            ) : (
+              <div className="list">
+                {shownOthers.slice(0, otherLimit).map((s) => sourceRow(s, true))}
+              </div>
+            )}
+            {shownOthers.length > otherLimit && (
+              <div>
+                <button
+                  className="button secondary small"
+                  onClick={() => setOtherLimit(otherLimit + 20)}
+                >
+                  Show more
+                </button>
+              </div>
+            )}
+            <p className="muted small">
+              A rule adds every deposit from that source, so if some aren’t pay, delete those
+              entries under My work. Transfers from your own savings and loans, interest and store
+              refunds aren’t listed.
+            </p>
+          </>
+        )}
       </Panel>
       {creating && (
         <WorkplaceDialog
@@ -228,13 +288,15 @@ export function Pay({
           onClose={() => setCreating(null)}
           onSaved={(workplace) => {
             // Straight on to matching the deposit to it.
-            if (creating.source) setEditing({ source: creating.source, workplace });
+            if (creating.source)
+              setEditing({ source: creating.source, other: creating.other, workplace });
           }}
         />
       )}
       {editing && (editing.workplace || workplaces.length > 0) && (
         <RuleDialog
           source={editing.source}
+          other={editing.other}
           rule={editing.rule}
           workplaceId={editing.workplace?.id}
           typical={
@@ -259,6 +321,7 @@ export function Pay({
 
 function RuleDialog({
   source,
+  other = false,
   rule,
   workplaceId: preset,
   typical,
@@ -269,6 +332,8 @@ function RuleDialog({
   onClose,
 }: {
   source?: IncomeSource;
+  /** The source is from the other money coming in, not a payroll deposit. */
+  other?: boolean;
   rule?: Rule;
   /** Chosen to start, like a workplace just created for this deposit. */
   workplaceId?: string;
@@ -287,45 +352,44 @@ function RuleDialog({
     accountId: source!.kind === 'cash' ? (source!.accountId as Id<'bankAccounts'>) : undefined,
     workplaceId: preset ?? workplaces[0].id,
     kind: source!.kind === 'cash' ? 'tips' : 'pay',
-    afterTax: source!.kind !== 'cash',
+    // Payments through apps like PayPal usually have no tax taken off.
+    afterTax: source!.kind !== 'cash' && !other,
     perYear: source!.cadence ? perYear[source!.cadence] : 26,
     from: `${today.slice(0, 4)}-01-01`,
   };
   const sourceAccount = rule?.rule.accountId ?? source?.accountId;
   const [workplaceId, setWorkplaceId] = useState(base.workplaceId);
-  const [choice, setChoice] = useState(
-    Math.max(
-      0,
-      kinds.findIndex(
-        (k) => k.value === base.kind && (k.value !== 'pay' || k.afterTax === base.afterTax),
-      ),
-    ),
-  );
+  const [kindValue, setKind] = useState<Kind>(base.kind);
+  const [taxTaken, setTaxTaken] = useState(base.afterTax);
   const [perYearValue, setPerYear] = useState(base.perYear);
   const [from, setFrom] = useState(base.from);
   const [onlyAccount, setOnlyAccount] = useState(!!base.accountId);
   const { busy, error, run } = useSubmit();
-  const kind = kinds[choice];
+  const kind = kinds.find((k) => k.value === kindValue) ?? kinds[0];
   const place = workplaces.find((w) => w.id === workplaceId) ?? workplaces[0];
   const paysHourly =
     place.hourlyRate !== null || hourly.has(place.id) || (place.hoursEntries?.length ?? 0) > 0;
   const account = accounts.find((a) => a.id === sourceAccount);
   const selfEmployed = employmentOf(place) === 'self';
-  // Deposits are added as they are: nothing was withheld, or the workplace
-  // records take-home pay.
-  const asDeposited = selfEmployed || !!place.takeHome;
+  // Self-employed work has nothing withheld, so its deposits are before tax.
+  const afterTax = taxTaken && !selfEmployed && kind.value !== 'track';
+  // After-tax paycheques and bonuses are worked back to pay before tax, unless
+  // the workplace records take-home pay. Other after-tax deposits are kept as
+  // take-home pay (see importPay in convex/bankStore.ts).
+  const grossed =
+    afterTax && !place.takeHome && (kind.value === 'pay' || kind.value === 'bonus');
   const { people } = useViewer();
   const province = people[0]?.province ?? 'AB';
   // A worked example from this source's usual deposit.
   const sample = typical;
   const sampleGross =
-    sample && kind.afterTax && !asDeposited && (kind.value === 'pay' || kind.value === 'bonus')
+    sample && grossed
       ? grossUp(sample, perYearValue, province, employmentOf(place), Number(today.slice(0, 4)))
       : null;
   const next = {
     workplaceId: place.id,
     kind: kind.value,
-    afterTax: kind.afterTax && !selfEmployed,
+    afterTax,
     perYear: perYearValue,
     from,
     accountId: onlyAccount && sourceAccount ? sourceAccount : null,
@@ -353,7 +417,7 @@ function RuleDialog({
             : {}),
           workplaceId: place.id,
           kind: kind.value,
-          afterTax: kind.afterTax && !selfEmployed,
+          afterTax,
           perYear: perYearValue,
           from,
         },
@@ -376,9 +440,14 @@ function RuleDialog({
         </Field>
         <fieldset className="choices">
           <legend>These deposits are</legend>
-          {kinds.map((k, i) => (
-            <label key={i} className="choice">
-              <input type="radio" checked={choice === i} onChange={() => setChoice(i)} />
+          {kinds.map((k) => (
+            <label key={k.value} className="choice">
+              <input
+                type="radio"
+                name="kind"
+                checked={kind.value === k.value}
+                onChange={() => setKind(k.value)}
+              />
               <span>
                 <b>{k.label}</b>
                 <span className="muted small block">{k.note}</span>
@@ -393,14 +462,49 @@ function RuleDialog({
             stopped logging hours.
           </p>
         )}
-        {kind.afterTax && asDeposited && (
-          <p className="muted small">
-            {place.takeHome
-              ? `${place.name} records take-home pay, so deposits are added as they are and left out of the tax estimate.`
-              : `${place.name} is self-employed work, so deposits are added as they are, with no tax estimate.`}
-          </p>
-        )}
-        {kind.afterTax && !asDeposited && (
+        {kind.value !== 'track' &&
+          (selfEmployed ? (
+            <p className="muted small">
+              {place.name} is self-employed work, so nothing is taken off before it reaches you.
+              Deposits are added as they are, and Timework estimates the tax you owe on them.
+            </p>
+          ) : (
+            <fieldset className="choices">
+              <legend>When they reach your account</legend>
+              <label className="choice">
+                <input
+                  type="radio"
+                  name="tax"
+                  checked={taxTaken}
+                  onChange={() => setTaxTaken(true)}
+                />
+                <span>
+                  <b>Tax was already taken off</b>
+                  <span className="muted small block">
+                    {grossed
+                      ? 'Timework works out the pay before tax, so after the estimated tax your take-home matches the deposit.'
+                      : 'Added as take-home pay: it counts as income but stays out of the tax estimate, so it isn’t taxed twice.'}
+                  </span>
+                </span>
+              </label>
+              <label className="choice">
+                <input
+                  type="radio"
+                  name="tax"
+                  checked={!taxTaken}
+                  onChange={() => setTaxTaken(false)}
+                />
+                <span>
+                  <b>No tax was taken off</b>
+                  <span className="muted small block">
+                    Added before tax, as deposited, and Timework estimates the tax you owe on it
+                    {place.takeHome ? `, even though ${place.name}’s other pay is take-home` : ''}.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          ))}
+        {grossed && (
           <Field label="How often you’re paid">
             <select value={perYearValue} onChange={(e) => setPerYear(Number(e.target.value))}>
               {frequencies.map((f) => (

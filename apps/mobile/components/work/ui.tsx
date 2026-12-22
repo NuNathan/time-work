@@ -47,41 +47,45 @@ export function Page({
   const wide = useWide();
   const router = useRouter();
   return (
-    <SafeAreaView
-      style={ui.fill}
-      edges={
-        detail
-          ? ['top', 'bottom', 'left', 'right']
-          : wide
-            ? ['left', 'right', 'bottom']
-            : ['left', 'right', 'top']
-      }
-    >
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1 }}>
-        <View
-          style={[
-            ui.column,
-            {
-              maxWidth: detail ? 780 : layout.max,
-              paddingHorizontal: wide ? s.section : s.lg,
-              paddingTop: wide ? s.section : s.lg,
-            },
-          ]}
-        >
-          {back && (
-            <View style={ui.row}>
-              <Button
-                label="Back"
-                icon="arrow-left"
-                variant="quiet"
-                onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-              />
-            </View>
-          )}
-          {children}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+    // Android apps are edge-to-edge, so the window no longer shrinks for the
+    // keyboard. Padding the page lifts the focused field above it.
+    <KeyboardAvoidingView behavior="padding" style={ui.fill}>
+      <SafeAreaView
+        style={ui.fill}
+        edges={
+          detail
+            ? ['top', 'bottom', 'left', 'right']
+            : wide
+              ? ['left', 'right', 'bottom']
+              : ['left', 'right', 'top']
+        }
+      >
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1 }}>
+          <View
+            style={[
+              ui.column,
+              {
+                maxWidth: detail ? 780 : layout.max,
+                paddingHorizontal: wide ? s.section : s.lg,
+                paddingTop: wide ? s.section : s.lg,
+              },
+            ]}
+          >
+            {back && (
+              <View style={ui.row}>
+                <Button
+                  label="Back"
+                  icon="arrow-left"
+                  variant="quiet"
+                  onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                />
+              </View>
+            )}
+            {children}
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -205,10 +209,9 @@ export function Sheet({
   const wide = useWide();
   return (
     <Modal transparent statusBarTranslucent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
+      {/* Both platforms need padding: on edge-to-edge Android the window
+          doesn't resize for the keyboard, so without it fields stay hidden. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <SafeAreaView style={[ui.overlay, { justifyContent: wide ? 'center' : 'flex-end' }]}>
           <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
           <View style={ui.sheet} accessibilityViewIsModal>

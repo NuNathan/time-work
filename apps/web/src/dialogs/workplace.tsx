@@ -154,7 +154,7 @@ export function WorkplaceDialog({
           </fieldset>
         )}
         <fieldset className="choices">
-          <legend>The pay you record here is</legend>
+          <legend>The pay you record here is usually</legend>
           <label className="choice">
             <input
               type="radio"
@@ -184,6 +184,10 @@ export function WorkplaceDialog({
               </span>
             </span>
           </label>
+          <p className="muted small">
+            Pay entries and bank deposit rules can each say otherwise, like take-home paycheques
+            with cash tips before tax.
+          </p>
         </fieldset>
         <div className="field">
           <span>Tips</span>

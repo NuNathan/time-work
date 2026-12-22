@@ -73,10 +73,40 @@ Production starts with no accounts or data; the dev deployment you use with
 skip the website build. For preview deployments per branch, add a Convex
 **preview** deploy key as `CONVEX_DEPLOY_KEY` for the **Preview** environment.
 
-The phone app still points at the dev deployment through
-`apps/mobile/.env.local`. Before giving it to other people, set
-`EXPO_PUBLIC_CONVEX_URL` to the production URL (shown in the Convex dashboard)
-when you build it, so the app and the website share accounts.
+## Build the phone app
+
+`npm run mobile` points the app at the dev deployment through
+`apps/mobile/.env.local`. Installable builds use
+[apps/mobile/eas.json](apps/mobile/eas.json) instead, which sets
+`EXPO_PUBLIC_CONVEX_URL` to the production deployment, so the app and the
+website share accounts. Builds run on Expo's servers (EAS Build). Run these
+from `apps/mobile` after `npx eas-cli@latest login`:
+
+```bash
+npm run build:android   # an .apk to install on any Android phone
+npm run add-iphone      # once per iPhone: registers it for ad hoc installs
+npm run build:ios       # needs an Apple Developer Program membership
+```
+
+Each build ends with a link and QR code to install it. Build again after
+registering a new iPhone so the build includes it.
+
+### Update installed phones
+
+```bash
+npm run update -- "What changed"
+```
+
+This publishes the current JavaScript to the `preview` channel with EAS
+Update. Installed builds download it the next time they open and use it from
+the launch after that. The script sets `EXPO_PUBLIC_CONVEX_URL` to production
+itself, because `.env.local` points at the dev deployment.
+
+An update only reaches builds with the same runtime version, which
+`runtimeVersion: fingerprint` works out from the app's native code. After
+adding a package with native code, changing `app.json`, or upgrading Expo,
+build and install again; `eas update` then reports that no build matches the
+old fingerprint.
 
 ## Designing a screen
 

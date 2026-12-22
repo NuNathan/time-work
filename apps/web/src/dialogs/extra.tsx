@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { employmentOf } from '@timework/core/employment';
-import { extraKinds, maxNote, parseAmount } from '@timework/core/extra';
+import { extraKinds, isTakeHome, maxNote, parseAmount } from '@timework/core/extra';
 import type { ExtraPay, Workplace } from '@timework/core/types';
 import { extraChange, extraProblem, newId, removal } from '../records';
 import { ErrorText, Field, Tabs } from '../ui';
@@ -23,6 +23,7 @@ export function ExtraDialog({
   const self = employmentOf(w) === 'self';
   const [kind, setKind] = useState<ExtraPay['kind']>(entry?.kind ?? 'tips');
   const [direct, setDirect] = useState(entry ? entry.direct : w.tips !== 'payroll');
+  const [afterTax, setAfterTax] = useState(entry ? isTakeHome(w, entry) : !!w.takeHome);
   const [day, setDay] = useState(entry?.day ?? today());
   const [amountText, setAmountText] = useState(entry?.amount.toFixed(2) ?? '');
   const [note, setNote] = useState(entry?.note ?? '');
@@ -38,6 +39,9 @@ export function ExtraDialog({
       day,
       amount,
       direct: tips && (direct || self),
+      // Stored only when it differs from the workplace (or was already set),
+      // so other entries keep following the workplace's setting.
+      ...(entry?.takeHome !== undefined || afterTax !== !!w.takeHome ? { takeHome: afterTax } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
     };
     const problem = extraProblem(w, next);
@@ -46,7 +50,7 @@ export function ExtraDialog({
   }
 
   return (
-    <Dialog title={entry ? 'Edit extra pay' : 'Add tips or extra pay'} onClose={onClose}>
+    <Dialog title={entry ? 'Edit pay' : 'Add pay'} onClose={onClose}>
       <form className="dialog-body" onSubmit={submit}>
         {!entry && (
           <PlacePicker
@@ -55,6 +59,7 @@ export function ExtraDialog({
             onChange={(next) => {
               setW(next);
               setDirect(next.tips !== 'payroll');
+              setAfterTax(!!next.takeHome);
               save.setError('');
             }}
           />
@@ -84,10 +89,26 @@ export function ExtraDialog({
               : tips
                 ? 'Employer-controlled tips count as wages.'
                 : kind === 'salary'
-                  ? 'Enter gross pay for this pay period. Exclude hours already recorded.'
+                  ? afterTax
+                    ? 'Enter what reached you for this pay period. Exclude hours already recorded.'
+                    : 'Enter gross pay for this pay period. Exclude hours already recorded.'
                   : kind === 'bonus'
                     ? 'A one-time payment from this job, such as a holiday bonus.'
                     : 'Commission, an allowance or any other pay from this job.'}
+        </p>
+        <Tabs
+          label="This amount is"
+          value={afterTax ? 'after' : 'before'}
+          onChange={(v) => setAfterTax(v === 'after')}
+          options={[
+            { value: 'before', label: 'Before tax' },
+            { value: 'after', label: 'After tax' },
+          ]}
+        />
+        <p className="muted small">
+          {afterTax
+            ? 'Take-home pay counts as income but stays out of the tax estimate, so it isn’t taxed twice.'
+            : 'Timework estimates the tax on it.'}
         </p>
         <div className="field-pair">
           <Field label="Date">

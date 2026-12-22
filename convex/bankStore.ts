@@ -577,12 +577,13 @@ export const importPay = internalMutation({
       if (!place) continue; // The workplace was deleted
       const employment = place.employment ?? 'employee';
       const deposit = -t.amount;
+      const afterTax = rule.afterTax && employment !== 'self';
+      // After-tax paycheques and bonuses are worked back to pay before tax,
+      // unless the workplace records take-home pay. Other after-tax deposits,
+      // like tips, are irregular, so they're kept as take-home pay instead.
+      const grossed = afterTax && !place.takeHome && (rule.kind === 'pay' || rule.kind === 'bonus');
       const amount =
-        // A take-home workplace records pay after tax, so the deposit is the pay.
-        rule.afterTax &&
-        employment !== 'self' &&
-        !place.takeHome &&
-        (rule.kind === 'pay' || rule.kind === 'bonus')
+        grossed
           ? grossUp(deposit, rule.perYear, user?.province ?? 'AB', employment, Number(t.day.slice(0, 4)))
           : Math.round(deposit * 100) / 100;
       const kind: ExtraPay['kind'] = rule.kind === 'pay' ? 'salary' : rule.kind === 'track' ? 'other' : rule.kind;
@@ -593,6 +594,9 @@ export const importPay = internalMutation({
         day: t.day,
         amount,
         direct: kind === 'tips',
+        // Each deposit says for itself whether it's after tax, so cash tips
+        // deposited before tax are taxed even where paycheques are take-home.
+        takeHome: afterTax && !grossed,
         // Says where an estimate came from, like "From a $810.00 deposit, after tax".
         note:
           (rule.match.kind === 'cash' ? 'Cash deposit' : 'Bank deposit') +

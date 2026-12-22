@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { extraLabel } from '@timework/core/extra';
+import { extraLabel, taxNote } from '@timework/core/extra';
 import { dateLabel, moveDay, weekHours, weekStart } from '@timework/core/hours';
 import { inRange, ledger, total } from '@timework/core/ledger';
 import { localFields } from '@timework/core/time';
@@ -72,7 +72,7 @@ export function Work() {
             </button>
             <button className="button secondary" onClick={() => setDialog({ kind: 'extra' })}>
               <Icon name="plus" />
-              Tips or extra pay
+              Add pay
             </button>
           </div>
           {timers.length > 0 && (
@@ -98,8 +98,8 @@ export function Work() {
                 }))}
             />
             <Recent
-              title="Tips and extra pay"
-              empty="Tips, bonuses and other pay appear here."
+              title="Pay"
+              empty="Paycheques, tips, bonuses and other pay you add or match from your bank appear here."
               rows={places
                 .flatMap((w) => (w.extraPay ?? []).map((e) => ({ w, e })))
                 .sort((a, b) => b.e.day.localeCompare(a.e.day))
@@ -107,7 +107,7 @@ export function Work() {
                   key: e.id,
                   place: w,
                   when: dayLabel(e.day),
-                  what: extraLabel(e),
+                  what: [extraLabel(e), taxNote(w, e)].filter(Boolean).join(' · '),
                   amount: e.amount,
                   counted: countsAsPay(w, e),
                   edit: () => setDialog({ kind: 'extra', workplace: w, entry: e }),

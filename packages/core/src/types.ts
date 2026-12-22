@@ -13,6 +13,10 @@ export interface ExtraPay {
   day: string; // Local YYYY-MM-DD
   amount: number;
   direct: boolean; // Tips paid straight to the worker rather than through payroll
+  // Whether this amount is after tax. Missing means it follows the workplace's
+  // takeHome setting, so one workplace can have take-home paycheques and
+  // before-tax tips side by side.
+  takeHome?: boolean;
   note?: string;
 }
 

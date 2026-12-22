@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { employmentLabel, employmentOf, employmentTypes } from '@timework/core/employment';
-import { extraLabel } from '@timework/core/extra';
+import { extraLabel, taxNote } from '@timework/core/extra';
 import { dateLabel, lastDay } from '@timework/core/hours';
 import { groupBy, ledger, total, type Line } from '@timework/core/ledger';
 import { localFields, rateFor, sessionMs } from '@timework/core/time';
@@ -248,13 +248,13 @@ function items(w: Workplace, tasks: Task[], now: number): Item[] {
       order: 2,
       title: extraLabel(e),
       detail:
-        e.kind !== 'tips'
+        (e.kind !== 'tips'
           ? w.employment === 'self'
             ? 'Self-employment'
             : extraLabel({ kind: e.kind })
           : e.direct
             ? 'Paid to you'
-            : 'On your paycheque',
+            : 'On your paycheque') + (taxNote(w, e) ? ' · ' + taxNote(w, e) : ''),
       hours: 0,
       amount: e.amount,
       extra: e,
@@ -435,7 +435,7 @@ function Detail({
                 onClick={() => setDialog({ kind: 'extra' })}
               >
                 <Icon name="plus" />
-                Tips or extra pay
+                Add pay
               </button>
             </div>
           )

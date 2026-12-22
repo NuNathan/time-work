@@ -36,8 +36,19 @@ export function validExtra(entry: ExtraPay) {
     parseAmount(entry.amount.toFixed(2)) === entry.amount &&
     typeof entry.direct === 'boolean' &&
     (!entry.direct || entry.kind === 'tips') &&
+    (entry.takeHome === undefined || typeof entry.takeHome === 'boolean') &&
     (entry.note === undefined || (typeof entry.note === 'string' && entry.note.length <= maxNote))
   );
+}
+
+/** Whether a pay entry is after tax: its own setting, or else its workplace's. */
+export const isTakeHome = (place: Pick<Workplace, 'takeHome'> | undefined, entry: ExtraPay) =>
+  entry.takeHome ?? !!place?.takeHome;
+
+/** Notes the tax on an entry that differs from the rest of its workplace's pay. */
+export function taxNote(place: Pick<Workplace, 'takeHome'>, entry: ExtraPay) {
+  if (entry.takeHome === undefined || entry.takeHome === !!place.takeHome) return '';
+  return entry.takeHome ? 'after tax' : 'before tax';
 }
 
 export function countExtraPay(workplaces: Workplace[]) {

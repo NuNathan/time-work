@@ -1,5 +1,5 @@
 import type { Backup } from './backup';
-import { extraKinds } from './extra';
+import { extraKinds, isTakeHome } from './extra';
 import { lastDay } from './hours';
 import { formatDuration, getElapsedMs, rateFor, sessionMs } from './time';
 import type { Task } from './types';
@@ -80,13 +80,14 @@ export function exportFiles({ workplaces, tasks }: Backup, now: number): [string
             e.day,
             extraKinds.find((k) => k.kind === e.kind)?.label ?? e.kind,
             e.kind === 'tips' ? (e.direct ? 'Direct' : 'Payroll') : '',
+            isTakeHome(wp, e) ? 'After tax' : 'Before tax',
             e.amount.toFixed(2),
             esc(e.note ?? ''),
           ].join(','),
         );
       files.push([
-        folder + uniqueName('Tips and extra pay', names) + '.csv',
-        'Date,Type,Paid,Amount,Note\n' + rows.join('\n') + '\n',
+        folder + uniqueName('Pay', names) + '.csv',
+        'Date,Type,Paid,Tax,Amount,Note\n' + rows.join('\n') + '\n',
       ]);
     }
     for (const task of tasks.filter((t) => t.workplaceId === wp.id)) {

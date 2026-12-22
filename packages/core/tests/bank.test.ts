@@ -8,6 +8,7 @@ import {
   goalPlan,
   grossUp,
   incomeSources,
+  otherIncome,
   isCashDeposit,
   matchesRule,
   matchTransfers,
@@ -132,6 +133,34 @@ test('pay and cash deposits are grouped by source and account', () => {
   assert.ok(matchesRule(txns[3], rule));
   assert.ok(!matchesRule(txns[3], { ...rule, accountId: 'savings' }));
   assert.ok(!matchesRule(txns[0], { match: { kind: 'source', key: 'acme payroll' }, from: '2026-12-01' }));
+});
+
+test('other money in, like PayPal, is grouped by source and can be matched', () => {
+  const app = { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' };
+  const txns = [
+    txn('2026-11-03', -85, 'PAYPAL TRANSFER', app),
+    txn('2026-12-11', -40.5, 'PAYPAL TRANSFER', app),
+    txn('2026-12-12', -300, 'ONLINE TRANSFER', app),
+    txn('2026-12-13', -500, 'TFR FROM SAVINGS', { category: 'TRANSFER_IN', detailed: 'TRANSFER_IN_SAVINGS' }),
+    txn('2026-12-14', -60, 'Coffee refund', { category: 'FOOD_AND_DRINK' }),
+    txn('2026-12-15', -2, 'INTEREST', { category: 'INCOME', detailed: 'INCOME_INTEREST_EARNED' }),
+    txn('2026-12-16', -1200, 'ACME CORP PAYROLL', { category: 'INCOME', detailed: 'INCOME_WAGES' }),
+  ];
+  const sources = otherIncome(txns, '2026-12-20');
+  // PayPal keeps its name rather than joining every other transfer.
+  assert.deepEqual(
+    sources.map((s) => [s.key, s.name, s.count]),
+    [
+      ['transfer', 'Transfer', 1],
+      ['paypal transfer', 'Paypal Transfer', 2],
+    ],
+  );
+  const rule = { match: { kind: 'source' as const, key: 'paypal transfer' }, from: '2026-01-01' };
+  assert.ok(matchesRule(txns[0], rule));
+  assert.ok(!matchesRule(txns[2], rule));
+  // Rules made from pay deposits match as before.
+  const pay = { match: { kind: 'source' as const, key: 'acme payroll' }, from: '2026-01-01' };
+  assert.ok(matchesRule(txns[6], pay));
 });
 
 test('grossing up a paycheque leaves the same take-home after tax', () => {

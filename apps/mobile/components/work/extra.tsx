@@ -3,7 +3,14 @@ import { Pressable, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { color as c, space as s } from '@/constants/theme';
 import type { ExtraPay, Workplace } from '@timework/core/types';
-import { extraKinds, extraLabel, maxNote, parseAmount } from '@timework/core/extra';
+import {
+  extraKinds,
+  extraLabel,
+  isTakeHome,
+  maxNote,
+  parseAmount,
+  taxNote,
+} from '@timework/core/extra';
 import { dateLabel } from '@timework/core/hours';
 import { localFields, localTimestamp } from '@timework/core/time';
 import { deleteExtra, saveExtra } from '@/store/storage';
@@ -44,6 +51,7 @@ export function ExtraForm({
   const [wp, setWp] = useState(initial.workplace);
   const [kind, setKind] = useState<ExtraPay['kind']>(entry?.kind ?? 'tips');
   const [direct, setDirect] = useState(entry ? entry.direct : wp.tips !== 'payroll');
+  const [afterTax, setAfterTax] = useState(entry ? isTakeHome(wp, entry) : !!wp.takeHome);
   const [date, setDate] = useState(entry?.day ?? today);
   const [amountText, setAmountText] = useState(entry?.amount.toFixed(2) ?? '');
   const [note, setNote] = useState(entry?.note ?? '');
@@ -67,6 +75,10 @@ export function ExtraForm({
             day: date,
             amount,
             direct: tips && (direct || self),
+            // Stored only when it differs from the workplace (or was already
+            // set), so other entries keep following the workplace's setting.
+            takeHome:
+              entry?.takeHome !== undefined || afterTax !== !!wp.takeHome ? afterTax : undefined,
             note: note.trim() || undefined,
           },
           entry?.id,
@@ -79,7 +91,7 @@ export function ExtraForm({
     }
   }
   return (
-    <Sheet title={entry ? 'Edit extra pay' : 'Add tips or extra pay'} onClose={onClose}>
+    <Sheet title={entry ? 'Edit pay' : 'Add pay'} onClose={onClose}>
       {!entry && workplaces.length > 1 ? (
         <Options
           label="Workplace"
@@ -90,6 +102,7 @@ export function ExtraForm({
             if (w.id === wp.id) return;
             setWp(w);
             setDirect(w.tips !== 'payroll');
+            setAfterTax(!!w.takeHome);
             setError('');
           }}
         />
@@ -127,10 +140,28 @@ export function ExtraForm({
               : tips
                 ? 'Employer-controlled tips count as wages.'
                 : kind === 'salary'
-                  ? 'Enter gross pay for this pay period. Exclude hours already recorded.'
+                  ? afterTax
+                    ? 'Enter what reached you for this pay period. Exclude hours already recorded.'
+                    : 'Enter gross pay for this pay period. Exclude hours already recorded.'
                   : kind === 'bonus'
                     ? 'A one-time payment from this job, such as a holiday bonus.'
                     : 'Commission, an allowance or any other pay from this job.'}
+        </Copy>
+      </View>
+      <View style={ui.group}>
+        <Segmented
+          label="This amount is"
+          value={afterTax ? 'after' : 'before'}
+          onChange={(v) => setAfterTax(v === 'after')}
+          options={[
+            { value: 'before', label: 'Before tax' },
+            { value: 'after', label: 'After tax' },
+          ]}
+        />
+        <Copy kind="note" tone={c.slate}>
+          {afterTax
+            ? 'Take-home pay counts as income but stays out of the tax estimate, so it isn’t taxed twice.'
+            : 'Timework estimates the tax on it.'}
         </Copy>
       </View>
       <DateStepper date={date} onChange={setDate} today={today} />
@@ -170,7 +201,7 @@ export function ExtraForm({
           disabled={busy}
           onPress={() =>
             confirmAction(
-              'Delete extra pay?',
+              'Delete this pay?',
               'Remove ' +
                 money(entry.amount) +
                 ' ' +
@@ -197,7 +228,7 @@ export function ExtraHistory({ workplaces, now, reload }: Props) {
   if (!rows.length) return null;
   return (
     <View style={ui.group}>
-      <Heading title="Tips and extra pay" />
+      <Heading title="Pay" />
       <Panel>
         {rows.slice(0, limit).map(({ workplace, entry }, index) => (
           <View key={workplace.id + '-' + entry.id}>
@@ -215,7 +246,9 @@ export function ExtraHistory({ workplaces, now, reload }: Props) {
               <View style={{ flex: 1, gap: s.xs }}>
                 <Copy kind="action">{workplace.name}</Copy>
                 <Copy kind="note" tone={c.slate}>
-                  {extraLabel(entry)} · {dayLabel(entry.day)}
+                  {extraLabel(entry)}
+                  {taxNote(workplace, entry) && ' · ' + taxNote(workplace, entry)} ·{' '}
+                  {dayLabel(entry.day)}
                 </Copy>
               </View>
               <Copy kind="name">{money(entry.amount)}</Copy>

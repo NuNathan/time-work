@@ -47,7 +47,7 @@ export default function WorkScreen() {
               onPress={() => setForm('timer')}
             />
             <Button
-              label="Add tips or extra pay"
+              label="Add pay"
               icon="dollar-sign"
               variant="quiet"
               style={{ flexBasis: '100%' }}
