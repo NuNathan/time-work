@@ -1,6 +1,6 @@
 import { Migrations } from '@convex-dev/migrations';
 import { v } from 'convex/values';
-import { components } from './_generated/api';
+import { components, internal } from './_generated/api';
 import { env, internalMutation } from './_generated/server';
 import type { DataModel } from './_generated/dataModel';
 import type { SyncData } from './schema';
@@ -131,5 +131,18 @@ export const bankEntryTax = migrations.define({
         existing: entry,
       });
     }
+  },
+});
+
+// Transactions are now saved with the bank's own description and Plaid's
+// counterparties, which name the store for cards that don't otherwise
+// (Wealthsimple's prepaid Visa reads "Prepaid"). Plaid only sends those for
+// transactions it sends again, so each bank syncs its history from the start.
+// Saved transactions are updated in place, keeping the categories chosen.
+export const resyncTransactions = migrations.define({
+  table: 'plaidItems',
+  migrateOne: async (ctx, item) => {
+    await ctx.scheduler.runAfter(0, internal.plaid.syncItem, { item: item._id });
+    return { cursor: undefined };
   },
 });

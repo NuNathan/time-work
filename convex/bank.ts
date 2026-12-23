@@ -163,6 +163,8 @@ const txnValidator = v.object({
   amount: v.number(),
   name: v.string(),
   merchant: v.union(v.string(), v.null()),
+  counterparty: v.optional(v.union(v.string(), v.null())),
+  raw: v.optional(v.union(v.string(), v.null())),
   category: v.union(v.string(), v.null()),
   detailed: v.union(v.string(), v.null()),
   channel: v.union(v.string(), v.null()),

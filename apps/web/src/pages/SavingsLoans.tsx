@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
-import type { BankTxn } from '@timework/core/bank';
+import { transactionName, type BankTxn } from '@timework/core/bank';
 import { grow, monthAfter, monthsUntil, owedAfter, paidFrom } from '@timework/core/projection';
 import { accountLabel, accountType, type BankAccount } from '../bank-data';
 import { dayLabel, duration, money, moneyExact, monthLong, parseMoney } from '../format';
@@ -539,7 +539,7 @@ function OutsidePayments({
     if (!account || t.amount <= 0 || t.pending || matched.has(t.id)) continue;
     if (account.type !== 'depository') continue;
     if (!(t.category ?? '').startsWith('LOAN_PAYMENTS')) continue;
-    const who = t.merchant ?? t.name;
+    const who = transactionName(t);
     groups.set(who, [...(groups.get(who) ?? []), t]);
   }
   if (!groups.size) return null;

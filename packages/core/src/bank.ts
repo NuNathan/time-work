@@ -15,6 +15,10 @@ export type BankTxn = {
   amount: number;
   name: string;
   merchant: string | null;
+  /** Who Plaid says was paid, when it knows but gave no merchant name. */
+  counterparty?: string | null;
+  /** The description exactly as the bank sent it, before Plaid tidied it. */
+  raw?: string | null;
   category: string | null;
   detailed: string | null;
   channel: string | null;
@@ -47,19 +51,38 @@ const NOISE = new Set(
   (
     'pos purchase debit credit card visa mc mastercard interac preauthorized pre authorized ' +
     'preauth pap pad payment pmt bill online www com ca inc ltd llc co corp the recurring autopay ' +
-    'ach withdrawal tfr sq tst paypal apple pay google from to ref id no web'
+    'ach withdrawal tfr sq tst paypal apple pay google from to ref id no web prepaid'
   ).split(' '),
 );
 
+type Payee = Pick<BankTxn, 'name' | 'merchant' | 'counterparty' | 'raw'>;
+
+const payeeWords = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .split(' ')
+    .filter((w) => w.length > 1);
+// What a card writes when it only says how the payment was made.
+const CARD_WORDS = new Set(
+  'prepaid visa mastercard mc debit credit card purchase pos transaction'.split(' '),
+);
+const saysWho = (text: string | null | undefined): text is string =>
+  !!text && payeeWords(text).some((w) => !CARD_WORDS.has(w));
+
+/**
+ * The text that best says who was paid. Some cards only give Plaid how the
+ * payment was made, like "Prepaid Visa purchase", with the store left in the
+ * bank's own description. The merchant and name come first so payments that
+ * already said who they were to keep grouping as before.
+ */
+function payeeText(t: Payee) {
+  return [t.merchant, t.name, t.counterparty, t.raw].find(saysWho) ?? (t.merchant || t.name);
+}
+
 /** Groups payments to or from the same place: "NETFLIX.COM 866-579" and "Netflix" match. */
-export function sourceKey(t: Pick<BankTxn, 'name' | 'merchant'>) {
-  const words = (text: string) =>
-    text
-      .toLowerCase()
-      .replace(/[^a-z]+/g, ' ')
-      .split(' ')
-      .filter((w) => w.length > 1);
-  const raw = words(t.merchant || t.name);
+export function sourceKey(t: Payee) {
+  const raw = payeeWords(payeeText(t));
   const kept = raw.filter((w) => !NOISE.has(w));
   return (kept.length ? kept : raw).slice(0, 3).join(' ') || 'unknown';
 }
@@ -74,11 +97,11 @@ const PAYMENT_APPS: [RegExp, string][] = [
   [/\bapple\b/i, 'apple'],
   [/\bgoogle\b/i, 'google'],
 ];
-const paymentApp = (t: Pick<BankTxn, 'name' | 'merchant'>) =>
+const paymentApp = (t: Payee) =>
   PAYMENT_APPS.find(([pattern]) => pattern.test((t.merchant ?? '') + ' ' + t.name))?.[1];
 
 /** Groups money coming in from the same place, keeping the payment app it came through. */
-export function depositKey(t: Pick<BankTxn, 'name' | 'merchant'>) {
+export function depositKey(t: Payee) {
   const key = sourceKey(t);
   const app = paymentApp(t);
   if (!app || key.split(' ').includes(app)) return key;
@@ -92,9 +115,21 @@ const titleCase = (key: string) =>
     .join(' ');
 
 /** A readable name for a payment source. */
-export function sourceName(t: Pick<BankTxn, 'name' | 'merchant'>) {
-  if (t.merchant) return t.merchant;
+export function sourceName(t: Payee) {
+  const text = payeeText(t);
+  if (text && (text === t.merchant || text === t.counterparty)) return text;
   return titleCase(sourceKey(t));
+}
+
+/** How a transaction reads in a list: the bank's words, minus a card's "Prepaid Visa purchase". */
+export function transactionName(t: Payee) {
+  const text = payeeText(t);
+  if (text === t.merchant || text === t.counterparty) return text;
+  const tokens = text.trim().split(/\s+/);
+  const first = tokens.findIndex(saysWho);
+  // Only a card's own prefix is dropped; other wording is left as the bank wrote it.
+  if (first <= 0 || !tokens.slice(0, first).some((w) => /prepaid/i.test(w))) return text;
+  return tokens.slice(first).join(' ').replace(/^[:*#-]+\s*/, '');
 }
 
 const TRANSFER_WORDS = /\b(e-?transfer|etransfer|e-?tfr|interac|transfer|xfer|zelle|venmo|e transfer)\b/i;
@@ -828,7 +863,7 @@ export function lineForCategory<L extends PlanLine>(
 }
 
 /** A line named after the payee, like "Netflix". */
-export function lineForPayee<L extends PlanLine>(t: Pick<BankTxn, 'name' | 'merchant'>, lines: L[]) {
+export function lineForPayee<L extends PlanLine>(t: Payee, lines: L[]) {
   const payee = words(sourceName(t));
   return lines.find((l) => {
     const k = words(l.name);

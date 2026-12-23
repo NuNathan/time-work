@@ -15,6 +15,8 @@ import {
   monthFlow,
   regularTransfers,
   sourceKey,
+  sourceName,
+  transactionName,
   type BankTxn,
 } from '../src/bank';
 import { estimateTaxes } from '../src/taxes';
@@ -38,6 +40,30 @@ const txn = (day: string, amount: number, name: string, extra: Partial<BankTxn> 
 test('source keys ignore payment noise', () => {
   assert.equal(sourceKey({ name: 'POS PURCHASE NETFLIX.COM 866-579', merchant: null }), 'netflix');
   assert.equal(sourceKey({ name: 'whatever', merchant: 'Netflix' }), 'netflix');
+});
+
+test("a card's own wording doesn't name the payee", () => {
+  const card = { name: 'Prepaid Visa purchase', merchant: null };
+  const tims = { ...card, raw: 'PREPAID VISA PURCHASE: TIM HORTONS #1234' };
+  const shell = { ...card, raw: 'Prepaid Visa purchase SHELL C12345' };
+  assert.equal(sourceKey(tims), 'tim hortons');
+  assert.equal(sourceName(tims), 'Tim Hortons');
+  assert.equal(transactionName(tims), 'TIM HORTONS #1234');
+  assert.notEqual(sourceKey(tims), sourceKey(shell));
+  // Plaid's counterparty comes before the raw description.
+  assert.equal(sourceName({ ...tims, counterparty: "Tim Horton's" }), "Tim Horton's");
+  // With nothing better, the card's words still group as before.
+  assert.equal(sourceKey(card), 'prepaid visa purchase');
+  assert.equal(transactionName(card), 'Prepaid Visa purchase');
+  assert.equal(sourceKey({ name: 'PREPAID TIM HORTONS', merchant: null }), 'tim hortons');
+});
+
+test('payees that already said who they were keep their keys', () => {
+  const extra = { counterparty: 'Someone Else', raw: 'SOMETHING ELSE ENTIRELY' };
+  assert.equal(sourceKey({ name: 'APPLE.COM/BILL', merchant: 'Apple', ...extra }), 'apple');
+  assert.equal(sourceKey({ name: 'POS PURCHASE NETFLIX.COM 866-579', merchant: null, ...extra }), 'netflix');
+  assert.equal(sourceName({ name: 'x', merchant: 'Netflix', ...extra }), 'Netflix');
+  assert.equal(transactionName({ name: 'POS PURCHASE NETFLIX.COM', merchant: null }), 'POS PURCHASE NETFLIX.COM');
 });
 
 test('cadence needs gaps that agree', () => {

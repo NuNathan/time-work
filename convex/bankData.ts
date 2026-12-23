@@ -144,6 +144,8 @@ export async function openTransactions(
         amount: data.amount,
         name: data.name,
         merchant: data.merchant,
+        counterparty: data.counterparty ?? null,
+        raw: data.raw ?? null,
         category: data.category,
         detailed: data.detailed,
         channel: data.channel,

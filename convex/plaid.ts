@@ -359,6 +359,8 @@ type PlaidTxn = {
   date: string;
   name: string;
   merchant_name?: string | null;
+  original_description?: string | null;
+  counterparties?: { name: string; type: string }[] | null;
   pending: boolean;
   payment_channel?: string | null;
   personal_finance_category?: { primary: string; detailed: string } | null;
@@ -374,6 +376,11 @@ type SyncPage = {
 };
 
 const UPSERT_BATCH = 200;
+
+// The business paid, from Plaid's counterparties: not the bank or the card.
+const PAYEE_TYPES = ['merchant', 'marketplace', 'income_source'];
+const payeeOf = (t: PlaidTxn) =>
+  t.counterparties?.find((c) => PAYEE_TYPES.includes(c.type) && c.name)?.name ?? null;
 
 /** Fetches what's new from one bank login and stores it, sealed. */
 async function sync(ctx: ActionCtx, item: Id<'plaidItems'>, attempt: number) {
@@ -434,6 +441,8 @@ async function sync(ctx: ActionCtx, item: Id<'plaidItems'>, attempt: number) {
             const page = await plaid<SyncPage>('/transactions/sync', {
               access_token: token,
               count: 500,
+              // Some cards (Wealthsimple's prepaid Visa) only name the store here.
+              options: { include_original_description: true },
               ...(changes.cursor ? { cursor: changes.cursor } : {}),
             });
             changes.upserts.push(...page.added, ...page.modified);
@@ -463,6 +472,8 @@ async function sync(ctx: ActionCtx, item: Id<'plaidItems'>, attempt: number) {
             amount: t.amount,
             name: t.name,
             merchant: t.merchant_name ?? null,
+            counterparty: payeeOf(t),
+            raw: t.original_description ?? null,
             category: t.personal_finance_category?.primary ?? null,
             detailed: t.personal_finance_category?.detailed ?? null,
             channel: t.payment_channel ?? null,

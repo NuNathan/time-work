@@ -2,7 +2,12 @@ import { useState, type ReactNode } from 'react';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { api } from '@backend/_generated/api';
 import type { Id } from '@backend/_generated/dataModel';
-import { budgetCategoryFor, canRecategorize, spendingAccount } from '@timework/core/bank';
+import {
+  budgetCategoryFor,
+  canRecategorize,
+  spendingAccount,
+  transactionName,
+} from '@timework/core/bank';
 import { CategoryChip, CategoryRules } from '../category-pick';
 import {
   accountLabel,
@@ -636,7 +641,7 @@ function Transactions({
                   </h3>
                   <div className="list bank-txns">
                     {list.map((t) => {
-                      const name = t.merchant ?? t.name;
+                      const name = transactionName(t);
                       return (
                         <div key={t.id}>
                           <span
